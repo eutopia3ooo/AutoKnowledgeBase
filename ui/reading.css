@@ -1,0 +1,96 @@
+/* Text and page geometry share source coordinates but keep separate typography. */
+#prose.prose{font-family:Georgia,"Noto Serif SC","Songti SC","STSong",SimSun,serif;line-height:1.86;white-space:normal;max-width:39em;margin-inline:auto;padding:26px 0 44px;letter-spacing:.015em}
+#prose .reading-part{min-width:0}
+#prose p,#prose blockquote{font:inherit;line-height:inherit;margin:0 0 .9em;text-wrap:pretty}
+#prose h3{font-family:var(--sans);font-size:1.12em;line-height:1.55;letter-spacing:.015em;margin:1.75em 0 .75em;font-weight:600}
+#prose h3.reading-minor{font-size:1.02em}
+#prose .reading-part>h3:first-child{margin-top:.4em}
+#prose .reading-run{white-space:pre-wrap;overflow-wrap:anywhere}
+#prose .reading-caption,#prose .reading-hidden{line-height:1.75;font-family:var(--sans);font-size:.80em;color:var(--muted);margin:.6em auto 1.3em}
+#prose .reading-list{margin:0 0 .55em 1.15em;padding-left:.1em}
+#prose .reading-bullet::before{content:"·";position:absolute;margin-left:-1em;font-weight:700;color:var(--brand)}
+#prose blockquote{padding:0 0 0 1.2em;margin:1.2em 0;line-height:1.8;border-left:2px solid var(--line);color:var(--body)}
+#prose pre,#prose code{font-family:Consolas,"SFMono-Regular",monospace;font-size:.85em;line-height:1.7}
+#prose .reading-code{padding:.75em 1em;background:var(--white);border-left:2px solid var(--line);margin:1em 0;white-space:pre-wrap}
+#prose .reading-rest{margin:1.2em 0;border-top:1px solid var(--line);padding-top:.8em}
+#prose .reading-scroll{overflow:auto;margin:1.1em 0}
+#prose .reading-table{border-collapse:collapse;font:400 .81em/1.7 var(--sans);text-align:left;min-width:100%}
+#prose .reading-table :is(th,td){border-bottom:1px solid var(--line);padding:.55em .85em;vertical-align:top;min-width:4em}
+#prose .reading-table th{border-top:1px solid var(--line);font-weight:600}
+#prose .reading-figure{position:relative;margin:1.6em auto 1.1em}
+#prose .reading-image{display:block;position:relative;width:100%;padding:10px;background:var(--white);border:1px solid var(--rule);cursor:zoom-in;scroll-margin-top:128px}
+#prose .reading-image:hover,#prose .reading-image.reading-match{border-color:var(--brand)}
+#prose .reading-image img{display:block;margin:auto;max-width:100%;height:auto;width:auto;max-height:82vh;object-fit:contain}
+#prose .reading-figure-note{display:block;font:500 13px/1.7 var(--sans);padding:10px 2px 0;text-align:center;color:var(--brand)}
+#prose .reading-rest>summary{margin-bottom:12px}
+#prose .reading-part:last-child>:last-child{margin-bottom:0}
+#title,#byline{max-width:780px}
+#reader:not(.original) #title,#reader:not(.original) #byline{margin-inline:auto;max-width:min(100%,740px)}
+#reading-notice{scroll-margin-top:132px}
+#reader.original .pdf-bar{scroll-margin-top:132px}
+/* Both PDF views share one fixed header and toolbar. Only the text measure narrows. */
+:root:has(main.reading){scrollbar-gutter:stable}
+main.reading.pdf-document,#reader.pdf-document{max-width:1080px}
+.rail-closed main.reading.pdf-document,.rail-closed #reader.pdf-document{max-width:1250px}
+#reader.pdf-document #title,#reader.pdf-document #byline,
+#reader.pdf-document:not(.original) :is(#title,#byline){margin-inline:0;max-width:min(100%,780px)}
+#tools.with-pdf #font-tools[hidden]{display:flex!important;visibility:hidden;pointer-events:none}
+#reader.pdf-document :is(#prose,#page-wrap){min-height:max(150px,calc(100dvh - 158px))}
+#reader.pdf-document{overflow-anchor:none}
+#reader.pdf-document #claims{max-width:min(100%,740px);margin-inline:auto}
+#modes[aria-busy=true]{cursor:progress}
+#tools #modes #paper-view.has-selection{
+  color:var(--brand);background:var(--tint);font-weight:600;
+  box-shadow:inset 0 0 0 1px #9e40384d;
+}
+#find .find-cue{display:grid;place-items:center;width:27px;flex:none;cursor:text;color:var(--muted)}
+#find .find-cue .icon{width:16px;height:16px}
+/* A visible PDF selection has its own clear action. In text mode the cached PDF is hidden. */
+#reader.original:has(.pdf-cropped) #clear-highlight{display:none}
+#foot{justify-content:center}
+@media(max-width:560px){#find.has-hit .find-cue{display:none}}
+@media(max-width:640px){
+  #prose.prose{line-height:1.85;padding:18px 0 32px}
+  #prose .reading-image{padding:4px}
+  #prose .reading-table :is(th,td){padding:.45em .5em}
+  #prose .reading-caption{font-size:.84em}
+}
+
+/* Keep native disclosure semantics and expand to the actual length of each excerpt. */
+@media (prefers-reduced-motion:no-preference) {
+  @supports selector(details::details-content) and (interpolate-size:allow-keywords) and (transition-behavior:allow-discrete) {
+    :is(#claims, .reading-rest)::details-content {
+      interpolate-size:allow-keywords;
+      block-size:0;
+      overflow:clip;
+      opacity:0;
+      transition:block-size 205ms cubic-bezier(.22,.73,.24,1), opacity 140ms ease-out,
+        content-visibility 205ms allow-discrete;
+    }
+    :is(#claims, .reading-rest)[open]::details-content {
+      block-size:auto;
+      opacity:1;
+    }
+    /* Search scrolls to the marked text in the same frame it opens the excerpt. */
+    #prose .reading-rest[open]:has(mark)::details-content {transition:none}
+  }
+
+  /* Move only the two-position indicator. The text and the page keep their coordinates. */
+  @supports selector(:has(*)) {
+    #modes {position:relative;isolation:isolate}
+    #tools #modes button[aria-pressed] {background:transparent;box-shadow:none}
+    #modes::before {
+      content:"";
+      position:absolute;
+      z-index:-1;
+      inset:2px auto 2px 2px;
+      width:calc(50% - 2px);
+      border-radius:3px;
+      background:var(--white);
+      box-shadow:0 1px 3px #342e2017,0 0 0 1px #665a4312;
+      pointer-events:none;
+      transition:transform 175ms cubic-bezier(.22,.73,.24,1);
+    }
+    #modes:has(#text-view[aria-pressed=true])::before {transform:translateX(100%)}
+  }
+}

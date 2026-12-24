@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "auto-knowledge-base": {
+      "command": "<absolute-python-path>",
+      "args": [
+        "-B",
+        "-X",
+        "utf8",
+        "<absolute-path-to-kb.py>",
+        "mcp"
+      ]
+    }
+  }
+}

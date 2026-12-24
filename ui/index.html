@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light">
+  <title>资料库 · auto knowledge base</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/portal.css">
+  <link rel="stylesheet" href="/pdf.css">
+  <link rel="stylesheet" href="/reading.css">
+  <link rel="stylesheet" href="/finish.css">
+  <link rel="stylesheet" href="/graph.css">
+  <link rel="stylesheet" href="/deposit.css">
+  <script src="/pdf.js" defer></script>
+  <script src="/reading.js" defer></script>
+  <script src="/finish.js" defer></script>
+  <script src="/graph.js" defer></script>
+  <script src="/deposit.js" defer></script>
+  <script src="/portal.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-logo" viewBox="0 0 48 48">
+      <g transform="translate(1 1)">
+        <path d="M3 9 20 4v32L3 41z" fill="#302e2a"/>
+        <path d="m23 9 9-3v31l-9 3z" fill="#797970"/>
+        <path d="M35 5h4l5 31-4 1z" fill="#9e4038"/>
+        <path d="M7 15l9-2.5M7 19l9-2.5" stroke="#f7f8fa" stroke-width="1.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-books" viewBox="0 0 24 24"><path d="M3 4h4v16H3zM10 4h3v16h-3zM15 5l3-1 4 15-3 1zM3 8h4m3 8h3"/></symbol>
+    <symbol id="i-status" viewBox="0 0 24 24"><path d="M2 12h6l3-9 4 18 2-9h5"/></symbol>
+    <symbol id="i-graph" viewBox="0 0 24 24"><circle cx="11" cy="12" r="3.3"/><circle cx="5" cy="5.5" r="2.1"/><circle cx="19" cy="6" r="2.1"/><circle cx="17" cy="19" r="2.5"/><path d="m6.5 7 2.2 2.5m5-.5 3.5-2M13 14.8l2.3 2.5"/></symbol>
+    <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8 8 0 1 1 1.5 7"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19 4v6h-6M5 20v-6h6M4 10a8 8 0 0 1 15 0M5 14a8 8 0 0 0 15 0"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M8 8h12v13H8zM4 16V3h12"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="i-guide" viewBox="0 0 24 24"><path d="M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14"/></symbol>
+  </svg>
+  <button type="button" id="rail-fold" aria-controls="rail" aria-label="收起侧栏" aria-expanded="true" title="收起侧栏">
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path class="caret" fill="currentColor" d="M10.5 2.75 4 8l6.5 5.25Z"/></svg>
+  </button>
+  <aside id="rail" aria-label="侧栏">
+    <div class="brand">
+      <svg aria-hidden="true" viewBox="0 0 48 48"><use href="#i-logo"/></svg>
+      <div>auto <small>knowledge base</small></div>
+      <button class="square" id="hide-rail" aria-label="关闭导航"><i data-i="close"></i></button>
+    </div>
+    <nav aria-label="知识库">
+      <a href="#library" aria-current="page"><i data-i="books"></i>资料库</a>
+      <a href="#graph"><i data-i="graph"></i>图谱</a>
+      <a href="#upload"><i data-i="upload"></i>上传资料</a>
+      <a href="#status"><i data-i="status"></i>进度</a>
+      <a href="#readme"><i data-i="guide"></i>README</a>
+    </nav>
+    <div class="rail-end">
+      <div class="local"><span id="local-status">正在连接</span><span>v1.0.1</span></div>
+    </div>
+  </aside>
+  <button id="veil" aria-label="收起侧栏" hidden></button>
+  <main>
+    <header>
+      <button class="square" id="menu" aria-label="打开导航" aria-controls="rail" aria-expanded="false"><i data-i="menu"></i></button>
+      <h1 id="heading">资料库</h1>
+      <a id="compact-state" href="#status" aria-label="查看监听状态"><span class="beacon"></span><span id="compact-label">连接中</span></a>
+      <button class="square" id="refresh" aria-label="刷新本页" title="刷新本页"><i data-i="refresh"></i></button>
+      <a class="inline" href="#library" id="return" hidden><i data-i="left"></i><span>返回资料库</span></a>
+      <a class="quiet" id="original" download hidden>下载原件<i data-i="download"></i></a>
+    </header>
+    <noscript>请启用浏览器的 JavaScript 以使用本地资料库。</noscript>
+    <div id="error" role="alert" hidden></div>
+    <div id="busy" role="status">读取本地资料…</div>
+    <section id="library" hidden>
+      <form id="search" role="search">
+        <div class="searchline">
+          <i data-i="search"></i>
+          <input type="search" id="query" placeholder="检索标题、知识点与全文" aria-label="检索资料" autocomplete="off">
+          <kbd>/</kbd>
+          <button type="submit">检索</button>
+        </div>
+        <div class="sieve">
+          <div class="select"><select id="category" aria-label="按分类筛选"><option value="">全部分类</option></select><i data-i="down"></i></div>
+          <div class="select"><select id="mode" aria-label="按收录方式筛选"><option value="all">全部方式</option><option value="full">普通收录</option><option value="main_only">仅主库</option></select><i data-i="down"></i></div>
+          <button type="button" class="link" id="reset" aria-label="清除关键词和筛选条件" hidden>清除</button>
+          <span id="total" role="status"></span>
+        </div>
+      </form>
+      <div id="empty" hidden>
+        <img src="/island.svg" alt="" width="294" height="124">
+        <h2>资料库还是空的</h2>
+        <p>资料发布后，就能在这里检索和阅读。</p>
+      </div>
+      <div id="shelf"></div>
+      <div id="library-pages" class="paging" hidden></div>
+    </section>
+    <section id="graph" hidden aria-label="知识图谱">
+      <div class="map-tools">
+        <button class="quiet" type="button" id="map-back" title="返回全部资料" hidden><i data-i="left"></i>全图</button>
+        <form id="map-search" role="search" aria-label="图谱检索">
+          <i data-i="search"></i>
+          <input type="search" id="map-query" placeholder="搜索资料、主题和知识点" aria-label="搜索图谱" maxlength="160" autocomplete="off">
+          <button id="map-clear" type="button" hidden aria-label="清空图谱检索"><i data-i="close"></i></button>
+        </form>
+        <div class="map-scale" role="group" aria-label="图谱视图">
+          <button type="button" id="map-out" aria-label="缩小图谱" title="缩小"><i data-i="minus"></i></button>
+          <button type="button" id="map-in" aria-label="放大图谱" title="放大"><i data-i="plus"></i></button>
+          <button type="button" id="map-fit" aria-label="还原图谱" title="还原初始布局、缩放与筛选"><i data-i="restore"></i><span>还原</span></button>
+        </div>
+      </div>
+      <div class="map-field">
+        <svg id="map-canvas" role="group" aria-label="知识点与资料关系" aria-describedby="map-help">
+          <g id="map-lines" aria-hidden="true"></g>
+          <g id="map-nodes"></g>
+        </svg>
+        <div id="map-blank" hidden role="status"></div>
+        <section id="map-detail" aria-label="节点详情" hidden>
+          <div class="map-head">
+            <span id="map-kind"></span>
+            <button class="square" id="map-close" aria-label="关闭详情" title="关闭详情（Esc）"><i data-i="close"></i></button>
+          </div>
+          <div id="map-content"></div>
+        </section>
+      </div>
+      <div class="map-notes">
+        <div id="map-key" role="status"></div>
+        <small id="map-help">拖动节点或画布，滚轮缩放，点击查看关联</small>
+        <div id="map-pages" hidden>
+          <button type="button" class="square" id="map-prev" aria-label="上一组"><i data-i="left"></i></button>
+          <span id="map-page"></span>
+          <button type="button" class="square" id="map-next" aria-label="下一组"><i data-i="right"></i></button>
+        </div>
+      </div>
+    </section>
+    <section id="upload" hidden aria-label="上传资料">
+      <form id="deposit-form" autocomplete="off">
+        <div class="routing" role="radiogroup" aria-label="资料交给谁处理">
+          <label><input type="radio" name="route" value="input" checked><strong>输入</strong><span>已有原文，直接交给知识库整理。</span></label>
+          <label><input type="radio" name="route" value="preinput"><strong>预输入</strong><span>让 AI 先找原文，或核对你提供的文件。</span></label>
+        </div>
+        <label class="only-line"><input type="checkbox" id="deposit-only"><strong>仅主库</strong><span>只存整篇，能搜全文，不拆知识点。</span></label>
+        <div id="deposit-writing" hidden>
+          <textarea id="deposit-note" rows="3" aria-label="论文题名、链接或要求" placeholder="写下论文题名、链接或要求，也可以直接选文件。" spellcheck="false"></textarea>
+        </div>
+        <label id="deposit-drop">
+          <input type="file" id="deposit-files" aria-label="选择文件" multiple>
+          <i data-i="upload"></i>
+          <span>选择文件<em>，或拖到这里</em></span>
+          <small id="deposit-types">PDF、Word、图片等 · 可多选</small>
+        </label>
+        <ul id="deposit-list" aria-label="已选文件" hidden></ul>
+        <div class="deposit-actions">
+          <span id="deposit-hint">每个文件最多 128 MB</span>
+          <button type="submit" id="deposit-submit" disabled>提交</button>
+        </div>
+      </form>
+      <div id="deposit-error" role="alert" hidden></div>
+      <ul id="deposit-results" role="status" aria-live="polite" hidden></ul>
+    </section>
+    <section id="readme" hidden aria-label="使用说明">
+      <section><h2>启动与保存</h2>
+        <div><p>把压缩包交给电脑上的 AI 助手，说「部署知识库，接入我的模型并开启自动入库」。</p>
+        <p>资料都保存在解压后的文件夹里。下次请助手「启动知识库」。</p></div>
+      </section>
+      <section><h2>上传资料</h2>
+        <dl>
+          <dt>输入</dt><dd>提交原文。接入模型后自动分类、提炼、复核和发布。</dd>
+          <dt>预输入</dt><dd>用题名或链接找原文，也可交给 AI 核对文件。</dd>
+          <dt>仅主库</dt><dd>两种方式都可勾选。只存整篇，能搜全文。</dd>
+        </dl>
+      </section>
+      <section><h2>处理进度</h2>
+        <div><p>在「进度」查看收件、待核对的资料和新关联建议。</p>
+        <p>点已发布的标题就能阅读。待领取的任务可交给 AI 助手。</p></div>
+      </section>
+      <section><h2>检索与阅读</h2>
+        <div><p>在「资料库」搜标题、正文或知识点。按 <kbd>/</kbd> 查找，按 <kbd>Esc</kbd> 清除高亮。</p>
+        <p>PDF 的「文本」会重排图文。「原页」可对照原文、框选并保存图表。</p></div>
+      </section>
+      <section><h2>知识图谱</h2>
+        <div><p>点知识点看关系，选「定位原文」查出处。虚线表示共同用词。</p>
+        <p>拖动节点或画布，用滚轮或双指缩放。「还原」恢复初始视图。</p></div>
+      </section>
+      <footer class="colophon" aria-hidden="true"><span>eutopia3ooo</span></footer>
+    </section>
+    <section id="status" hidden>
+      <div class="watch-strip">
+        <svg class="radio" width="38" height="38" viewBox="0 0 40 40" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round">
+            <circle cx="20" cy="20" r="17" opacity=".18"/>
+            <path class="online-wave" d="M5 20h8l4-9 5 18 4-9h9"/>
+            <path class="paused-wave" d="M17 15v10m6-10v10" stroke-width="2.75"/>
+            <path class="fail-wave" d="M20 12v10m0 5v.2" stroke-width="2.75"/>
+          </g>
+        </svg>
+        <div><p id="watch"></p><div id="heartbeat" class="hint"></div></div>
+        <div id="volume"></div>
+      </div>
+      <div id="availability" hidden>
+        <div class="rule-fill"><i id="fraction"></i></div>
+        <span id="ratio"></span>
+      </div>
+      <div id="counts"></div>
+        <p id="maintenance-info" class="hint" hidden></p>
+      <section id="issues" hidden></section>
+        <section id="link-requests" class="lined" hidden></section>
+      <section class="lined"><h2>最近收件</h2><div id="recent"></div></section>
+      <section id="queue" class="lined" hidden></section>
+    </section>
+    <article id="reader" hidden>
+      <h2 id="title"></h2>
+      <div id="byline"></div>
+      <div id="tools" role="group" aria-label="阅读工具">
+        <form id="jump">
+          <button type="button" id="prev" class="square" aria-label="上一页" title="上一页"><i data-i="left"></i></button>
+          <input id="page" type="text" inputmode="numeric" aria-label="跳至原文页" title="输入页码后回车" autocomplete="off">
+          <span id="pages"></span>
+          <button type="button" id="next" class="square" aria-label="下一页" title="下一页"><i data-i="right"></i></button>
+        </form>
+        <form id="find" role="search">
+          <label for="term" class="find-cue" title="篇内查找"><i data-i="search"></i></label>
+          <input id="term" type="search" placeholder="篇内查找" aria-label="篇内查找" enterkeyhint="search" autocomplete="off">
+          <span id="hits" role="status"></span>
+          <button type="button" id="clear-highlight" class="square" aria-label="清除高亮" title="清除高亮 (Esc)" hidden><i data-i="close"></i></button>
+          <button type="button" id="prior" class="square" aria-label="上一处" title="上一处（Shift + Enter）" disabled><i data-i="down"></i></button>
+          <button type="button" id="later" class="square" aria-label="下一处" title="下一处（Enter）" disabled><i data-i="down"></i></button>
+        </form>
+        <div id="modes" aria-label="阅读方式" hidden>
+          <button id="paper-view" title="查看 PDF 原页">原页</button><button id="text-view">文本</button>
+        </div>
+        <div id="font-tools" class="row fonts">
+          <button class="square" id="smaller" title="缩小字号" aria-label="缩小字号">A−</button>
+          <button class="square" id="larger" title="放大字号" aria-label="放大字号">A+</button>
+        </div>
+        <button class="quiet" id="cite" title="选中文字后可连同出处一起复制"><i data-i="copy"></i><span>复制引用</span></button>
+      </div>
+      <div id="reading-notice" role="alert" hidden></div>
+      <div id="page-wrap" hidden></div>
+      <details id="claims" hidden></details>
+      <button id="earlier" class="quiet extension" hidden>加载前文</button>
+      <div id="prose" class="prose" lang="zh-CN"></div>
+      <button id="continue" class="quiet extension" hidden>继续阅读</button>
+      <div class="paging" id="foot">
+        <button class="quiet" id="top">回到页首</button>
+      </div>
+    </article>
+  </main>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="row end"><h2 id="dialog-title">请手动复制</h2><button id="close" class="square" aria-label="关闭"><i data-i="close"></i></button></div>
+    <textarea id="manual" rows="5" readonly aria-label="复制内容"></textarea>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

@@ -1,0 +1,4 @@
+# The installer verifies the SHA-256 of the distributed bytes.
+# Keep each tracked file's original line endings on every platform.
+* -text
+*.zip binary

@@ -1,0 +1,138 @@
+/* Keep intake and the pocket guide on the same grid as the library. */
+main:has(#upload:not([hidden])) h1::after{content:"Upload"}
+main:has(#readme:not([hidden])) h1::after{content:"README"}
+main:has(#readme:not([hidden])) h1{font-size:clamp(22px,2vw,27px);letter-spacing:.065em;color:#504f49}
+main:has(#readme:not([hidden])) h1::after{font:12px var(--mono);letter-spacing:.12em}
+:where(#upload,#readme){border-top:1px solid var(--line)}
+#deposit-form{font-size:14px}
+.routing{padding:15px 0 12px}
+.routing label,.only-line{
+  display:grid;grid-template-columns:19px 74px minmax(0,1fr);gap:14px;align-items:center;
+  min-height:48px;cursor:pointer;line-height:1.6;touch-action:manipulation
+}
+#deposit-form label strong{font-weight:500;font-size:16px;letter-spacing:.04em}
+.routing label span,.only-line span{color:var(--muted)}
+.routing label:has(:checked) strong,.only-line:has(:checked) strong{color:var(--rust)}
+.routing input,.only-line input{
+  appearance:none;cursor:pointer;display:grid;place-items:center;flex:none;
+  width:17px;height:17px;border:1.3px solid #aaa69c;border-radius:50%;background:var(--white);margin:0 1px
+}
+.routing input:checked{border-color:var(--rust)}
+.routing input::after{content:"";border-radius:50%;background:var(--rust);width:9px;height:9px;transform:scale(0)}
+.routing input:checked::after{transform:scale(1)}
+.only-line{border-top:1px solid var(--rule);padding:18px 0 25px}
+.only-line input{border-radius:4px}
+.only-line input:checked{background:var(--rust);border-color:var(--rust)}
+.only-line input::after{content:"";width:8px;height:4px;border:solid #fff;border-width:0 0 1.7px 1.7px;transform:translateY(-1px) rotate(-45deg) scale(0)}
+.only-line input:checked::after{transform:translateY(-1px) rotate(-45deg) scale(1)}
+#deposit-writing{margin-bottom:14px}
+#deposit-note{
+  display:block;background:var(--white);border:1px solid var(--line);border-radius:8px;
+  padding:14px 17px;width:100%;resize:vertical;min-height:100px;max-height:38vh;line-height:1.75
+}
+#deposit-note:focus-visible{outline:none;border-color:#b28a82;box-shadow:0 0 0 3px #a3493f0c}
+#deposit-note::placeholder{color:#86837b}
+#deposit-drop{
+  position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;
+  min-height:clamp(165px,24vh,226px);cursor:pointer;overflow:hidden;
+  background:#fcfbf8;border:1px dashed #c8c2b6;border-radius:9px;
+  letter-spacing:.01em;color:var(--ink)
+}
+#deposit-files{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;z-index:1}
+#deposit-files::file-selector-button{cursor:pointer}
+#deposit-drop:focus-within{outline:2px solid var(--brand);outline-offset:3px}
+#deposit-drop .icon{width:27px;height:27px;stroke-width:1.5;color:var(--rust);margin-bottom:13px}
+#deposit-drop span{font-size:16px;font-weight:500;color:var(--brand)}
+#deposit-drop em{font-style:normal;font-weight:400;color:var(--body)}
+#deposit-drop small{font-size:13px;color:var(--muted);margin-top:6px}
+#deposit-drop.drag{border-color:var(--rust);background:var(--tint)}
+#deposit-form[aria-busy=true] label,#deposit-form[aria-busy=true] input{cursor:progress}
+#deposit-list,#deposit-results{font-size:14px;overflow-wrap:anywhere}
+#deposit-list{padding-top:12px}
+#deposit-list li,#deposit-results li{
+  display:grid;grid-template-columns:minmax(0,1fr) auto 32px;gap:12px;align-items:center;
+  padding:8px 0;border-bottom:1px solid var(--rule)
+}
+#deposit-list small,#deposit-results small{font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted)}
+#deposit-list button{
+  width:32px;height:32px;line-height:1;text-align:center;color:var(--muted);font:21px var(--sans);border-radius:50%
+}
+.deposit-actions{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:21px 0}
+#deposit-hint{font-size:13px;color:var(--muted);text-wrap:pretty}
+#deposit-submit{
+  flex:none;min-width:102px;min-height:40px;padding:0 18px;border-radius:7px;text-align:center;
+  font-weight:500;color:#fff;background:var(--brand);letter-spacing:.07em
+}
+#deposit-submit:active:enabled{transform:scale(.978)}
+#deposit-submit:disabled{opacity:1;background:#e9e6df;color:#817b70}
+#deposit-submit:disabled:is([aria-busy=true] *){background:var(--tint);color:var(--rust)}
+#deposit-results{border-top:1px solid var(--line)}
+#deposit-results li{grid-template-columns:minmax(0,1fr) minmax(0,auto);padding:16px 0}
+#deposit-results small{color:var(--sage)}
+#deposit-error,#upload li.problem small{color:var(--rust)}
+#deposit-error{font-size:14px;margin-bottom:12px}
+#readme{color:#6e6d67;font-size:12.75px;line-height:1.88;counter-reset:folio;letter-spacing:.016em;text-wrap:pretty}
+#readme section{
+  display:grid;grid-template-columns:clamp(144px,21%,196px) minmax(0,1fr);
+  gap:18px;padding:22px 0;counter-increment:folio
+}
+#readme section+section{border-top:1px solid var(--rule)}
+#readme h2{font:400 16px/1.5 var(--serif);letter-spacing:.03em;white-space:nowrap;color:#54534d}
+#readme h2::before{
+  content:counter(folio,decimal-leading-zero);display:inline-block;margin-right:17px;
+  font:11.5px var(--mono);color:#85847e;vertical-align:2px;letter-spacing:.035em
+}
+#readme p+p{margin-top:4px}
+#readme dl{display:grid;grid-template-columns:4.6em minmax(0,1fr);row-gap:5px}
+#readme dt{color:#595852;font-weight:500}
+#readme dd{border-left:1px solid var(--line);padding-left:1.15em}
+#readme kbd{font:11.5px var(--mono);color:#64635e;border:1px solid var(--line);border-radius:3px;padding:1px 5px}
+.colophon{display:flex;align-items:center;gap:13px;line-height:1}
+.colophon::before{content:"";height:1px;background:var(--rule);flex:1}
+.colophon span{color:#c9c5bb;font:italic 11px Georgia,serif;letter-spacing:.105em;user-select:none}
+@media(hover:hover){
+  #deposit-form:not([aria-busy=true]) :is(.routing label,.only-line):hover input{border-color:var(--rust)}
+  #deposit-drop:hover:not(:has(:disabled)){border-color:#b18e85;background:var(--white)}
+  #deposit-drop:hover .icon{transform:translateY(-2px)}
+  #deposit-submit:enabled:hover{background:#803630;color:#fff}
+  #deposit-list button:enabled:hover{color:var(--rust);background:var(--tint)}
+  .colophon span:hover{color:#938b7f}
+}
+@media(max-width:700px){
+  .routing{padding:9px 0}
+  .routing label,.only-line{grid-template-columns:18px 57px minmax(0,1fr);gap:10px;padding:11px 0}
+  #deposit-form label strong{font-size:15px}
+  .routing label span,.only-line span{font-size:13px;text-wrap:pretty}
+  .only-line{padding:17px 0 22px}
+  #deposit-note{font-size:16px;min-height:106px;padding:12px 14px;line-height:1.6}
+  #deposit-drop{min-height:158px}
+  #deposit-drop em{display:none}
+  #deposit-drop span{font-size:15px}
+  #deposit-drop .icon{width:24px;height:24px}
+  #deposit-hint,#deposit-drop small{font-size:12px}
+  .deposit-actions{padding:16px 0}
+  #deposit-submit{min-width:78px;min-height:36px;border-radius:6px;padding:0 14px}
+  #deposit-list li{grid-template-columns:minmax(0,1fr) 34px;gap:1px 10px;padding:10px 0}
+  #deposit-list button{grid-column:2;grid-row:1/3}
+  #deposit-results li{grid-template-columns:1fr;gap:3px;padding:13px 0}
+  #readme{font-size:12.5px;line-height:1.78}
+  #readme section{display:block;padding:15px 0}
+  #readme h2{font-size:15px;margin-bottom:7px}
+  #readme dl{grid-template-columns:4em minmax(0,1fr);row-gap:7px}
+  #readme dd{padding-left:.85em}
+  #readme h2::before{vertical-align:2px;margin-right:10px}
+}
+@media(max-width:365px){
+  .routing label,.only-line{grid-template-columns:18px minmax(0,1fr);gap:3px 11px}
+  .routing label span,.only-line span{grid-column:2}
+}
+@media(prefers-reduced-motion:no-preference){
+  #deposit-drop,.routing input,.only-line input,#deposit-submit,#deposit-list button,.colophon span{
+    transition:color .16s,background-color .17s,border-color .18s,transform .19s
+  }
+  #deposit-drop .icon,.routing input::after,.only-line input::after{transition:transform .23s cubic-bezier(.25,.9,.29,1.23)}
+  #deposit-writing:not([hidden]),#deposit-drop:not([hidden]),#deposit-results li,#deposit-list li,#readme:not([hidden]){
+    animation:leaf-in .22s cubic-bezier(.21,.74,.2,1) both
+  }
+  @keyframes leaf-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
+}

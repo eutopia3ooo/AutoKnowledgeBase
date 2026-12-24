@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "auto knowledge base preinput",
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "const": "akb.preinput/1"
+    },
+    "request": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mode": {
+      "enum": [
+        "full",
+        "main_only"
+      ]
+    },
+    "main_only": {
+      "type": "boolean"
+    },
+    "access": {
+      "enum": [
+        "inherit",
+        "local_only",
+        "public",
+        "authorized"
+      ]
+    },
+    "papers": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": true
+          }
+        ]
+      }
+    },
+    "deliverables": {},
+    "constraints": {}
+  },
+  "anyOf": [
+    {
+      "required": [
+        "request"
+      ]
+    },
+    {
+      "required": [
+        "papers"
+      ],
+      "properties": {
+        "papers": {
+          "minItems": 1
+        }
+      }
+    }
+  ],
+  "additionalProperties": true
+}
