@@ -14,7 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "manifest.json"
-FIRST = ["AGENTS.md", "README.md", "deploy.py", "预输入协议.md", "AI自动入库.md"]
+FIRST = ["AGENTS.md", "README.md", "LICENSE", "deploy.py", "预输入协议.md", "AI自动入库.md"]
 FOLDERS = {"adapters", "intake_lab", "kb4", "kbplus", "manual", "skills", "ui"}
 SUFFIXES = {".py", ".md", ".json", ".mjs", ".js", ".css", ".html", ".svg"}
 
@@ -32,7 +32,7 @@ def source_file(name: str) -> bytes:
             or any(p.startswith(".") or p in {"node_modules", "__pycache__"} for p in rel.parts)
             or (len(rel.parts) > 1 and rel.parts[0] not in FOLDERS)
             or (len(rel.parts) == 1 and rel.suffix == ".json")
-            or (rel.suffix not in SUFFIXES and name != "requirements.txt")):
+            or (rel.suffix not in SUFFIXES and name not in {"LICENSE", "requirements.txt"})):
         raise ValueError(f"Unexpected distribution path: {name}")
     data = read_file(ROOT.joinpath(*rel.parts))
     data.decode("utf-8")
@@ -57,7 +57,7 @@ def destination(name: str) -> str:
         return name
     if name.startswith("manual/"):
         return "docs/" + name.removeprefix("manual/")
-    if "/" not in name and name.endswith(".md"):
+    if name == "LICENSE" or ("/" not in name and name.endswith(".md")):
         return "docs/" + name
     return "app/" + name
 

@@ -17,9 +17,13 @@
       "bytes": 1583,
       "sha256": "6b83d48ba82ad720f6cfeaf3ea0c32617f6fa2ff20848665e980bc6839bfb697"
     },
+    "LICENSE": {
+      "bytes": 34523,
+      "sha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef"
+    },
     "README.md": {
-      "bytes": 6808,
-      "sha256": "3aefe63f549a3915f751119cb326fef69c7f61b77a25e988b3ae9bb1237883db"
+      "bytes": 7059,
+      "sha256": "5b0e9dbe5219f1a4f18ee01ba0c7b784d3557d282a6a95facd732e161aaf4426"
     },
     "adapters/README.md": {
       "bytes": 10161,
