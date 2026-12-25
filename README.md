@@ -4,9 +4,9 @@
 
 ## 交给 Agent 部署并接入模型（推荐）
 
-[下载 v1.0.1 完整包](https://github.com/eutopia3ooo/AutoKnowledgeBase/releases/download/v1.0.1/auto-knowledge-base-v1.0.1.zip)，把 ZIP 和下面这段话一起发给能在你电脑上操作文件、运行命令的 AI 助手（Agent）。
+[下载 v1.0.2 完整包](https://github.com/eutopia3ooo/AutoKnowledgeBase/releases/download/v1.0.2/auto-knowledge-base-v1.0.2.zip)，把 ZIP 和下面这段话一起发给能在你电脑上操作文件、运行命令的 AI 助手（Agent）。
 
-> 请按 `AGENTS.md` 部署知识库，接入我授权的模型，开启文件夹监听、自动分类入库和定期巡检。缺少模型信息时请问我。完成后请核对运行状态，把工作台地址发给我。
+> 请按 `AGENTS.md` 部署知识库。先检查电脑配置，告诉我哪些增强适合这台机器，问我是否开启。接入我授权的模型，开启监听、自动分类和定期巡检。完成后告诉我工作台地址和各项实际状态。
 
 模型连接由 Agent 配置，你无需手动输入命令。如果只有聊天账号，暂时没有可供后台调用的模型接口，也可以先让 Agent 启动工作台。
 
@@ -14,7 +14,22 @@
 
 请保留解压后的文件夹，资料、索引和设置都保存在这里。下次可以直接让 Agent 启动知识库。
 
-[版本说明](https://github.com/eutopia3ooo/AutoKnowledgeBase/releases/tag/v1.0.1) · [Agent 部署指南](AGENTS.md) · [操作与备份](manual/操作.md)
+[版本说明](https://github.com/eutopia3ooo/AutoKnowledgeBase/releases/tag/v1.0.2) · [Agent 部署指南](AGENTS.md) · [操作与备份](manual/操作.md)
+
+## v1.0.2 的可选增强
+
+首次部署时，Agent 会询问你要自动选配、逐项选择，还是保留基础版。未答复先用基础版。已确认的选择会保留。
+
+| 选项 | 何时有用 |
+| --- | --- |
+| 混合检索 | 记得大意却忘了原词时，结合全文和语义查找，保留回到出处的链接。 |
+| 四空间关联 | 从知识点出发，分别按观点、机制、功能和结构寻找其他论文里的相似之处。 |
+| 模型联想与复核 | 模型提出跨论文的类比或假设，再独立核对两处原文。建议出现在「进度」，确认保留后才进入图谱。 |
+| PDF 坐标缓存 | 首次定位时按需计算，同页再次定位和框选可复用。最多占用 64 MiB。 |
+
+前两项使用本地 BGE-M3 或已授权的本机嵌入服务。完整包不含模型权重。模型联想需要四空间和聊天模型，可能涉及已入库的旧资料。请核对服务是否转发原文。[选配、隐私及升级说明](manual/操作.md)
+
+解压后打开 `AutoKnowledgeBase-v1.0.2`。部署入口在顶层，程序放在 `app/`，手册在 `docs/`。首次运行后，资料和设置保存在 `data/`，投递目录在顶层。源码检出仍使用原有的开发目录。下文的开发命令在仓库根目录执行。
 
 ## 放入资料
 
@@ -75,7 +90,7 @@ python -B deploy.py --model "MODEL" --model-port PORT
 <details>
 <summary>运行测试与构建发布包</summary>
 
-以下命令依次检查分发文件、运行隔离测试、从清单生成空库发布包。测试仅使用临时目录中的虚构文本。
+以下命令依次检查分发文件、运行隔离测试、从清单生成空库发布包。测试使用合成资料与本机模拟接口。
 
 ~~~sh
 python -B kb.py doctor

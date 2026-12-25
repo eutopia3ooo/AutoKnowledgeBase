@@ -1,3 +1,9 @@
 # auto knowledge base
 
-本项目的完整执行入口是同目录的 [AGENTS.md](AGENTS.md)。先读取并遵循。收到部署任务后在此根目录按本次任务选择模型接入或基础部署，核对实际地址、监听与模型状态。仅预输入或维护时按对应手册操作。不启动另一个助手来重复当前任务。
+请先按同目录 [AGENTS.md](AGENTS.md) 操作。只在当前项目工作区执行，不再启动另一个助手。预输入和维护分别按对应手册处理。
+
+**适配器固定任务**只执行任务原有的部署和状态检查两条命令，保留原参数。不要额外运行计划、配置模型或改选项。失败即停止并说明。成功后也要按下文转述尚未决定的问题，到此结束固定任务。
+
+**普通部署**可先运行 `python -B deploy.py plan`，只查看硬件、推荐和授权状态，不创建实例。计划、部署和 `python -B deploy.py status` 的回包都有 `enhancement_offer`。若 `needs_confirmation` 为真，根据 `features` 说明混合检索、四空间关联、模型联想与复核、PDF 坐标缓存的推荐与限制，并将 `question` 问给用户。模型联想依赖四空间和已授权的聊天模型，可能将已发布原文片段（含旧资料）交给服务。若涉及外发，先确认资料范围及费用。未答复时新库保持基础版，已有库保留设置。
+
+用户明确同意自动选配后执行 `python -B deploy.py --enhancements auto`，明确只用基础版则用 `python -B deploy.py --enhancements basic`。逐项选择时，只传获准的 `--hybrid`、`--four-spaces`、`--review-links`（各支持 `on/off/auto`）或 `--pdf-cache`（支持 `on/off`），不与整套选项混用。仅在授权后接入入库模型。部署后核实服务地址、监听、模型和选项的实际状态。

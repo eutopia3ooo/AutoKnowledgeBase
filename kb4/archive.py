@@ -1,7 +1,11 @@
 """Only lightweight, relocatable storage primitives. No corpus on import."""
 import hashlib,json,sqlite3,os,secrets
 from pathlib import Path
-ROOT=Path(__file__).resolve().parents[1]
+APP=Path(__file__).resolve().parents[1]
+# A checkout is flat. The official ZIP separates executable code and mutable data.
+PACKAGED=APP.name=="app" and (APP.parent/"deploy.py").is_file() and not (APP/"deploy.py").exists()
+PACKAGE=APP.parent if PACKAGED else APP
+ROOT=PACKAGE/"data" if PACKAGED else PACKAGE
 def get(p):return json.loads(Path(p).read_text(encoding='utf-8-sig'))
 def compact(x):return json.dumps(x,ensure_ascii=False,separators=(',',':'),allow_nan=False)
 def digest(b):return hashlib.sha256(b).hexdigest()

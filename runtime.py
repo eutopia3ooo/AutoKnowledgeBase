@@ -2,7 +2,7 @@
 from contextlib import closing
 from collections import Counter
 import threading,secrets,os,sqlite3,time,json,importlib.util,sys
-from kb4.archive import ro,ROOT,inside,save,get,compact
+from kb4.archive import ro,ROOT,PACKAGE,PACKAGED,inside,save,get,compact
 from intake_lab.workbench import Workbench
 from intake_lab.desk import action,overview
 from intake_lab.preflight.formats import SUPPORTED
@@ -10,7 +10,8 @@ from inbox import Inbox
 from collection import Catalog
 from kbplus.service import Desk
 
-VERSION='1.0.1'
+VERSION='1.0.2'
+from enhancements import DEFAULT,validate as validate_enhancements
 CONFIG='运行选项.json'
 def capabilities():
     available=lambda n:importlib.util.find_spec(n) is not None
@@ -24,6 +25,12 @@ def capabilities():
 class Hub:
     def __init__(self):
         if not capabilities()['fts5']:raise RuntimeError('请使用含 SQLite FTS5 的 Python 3.11 或更高版本。')
+        if PACKAGED:
+            if any((PACKAGE/name).exists() for name in ('运行选项.json','入库工作台','kb.py')):
+                raise ValueError('请将完整发布包解压到独立目录，避免覆盖旧库。')
+            if ROOT.resolve()!=ROOT:
+                raise ValueError('数据目录不能使用链接。')
+            ROOT.mkdir(exist_ok=True,mode=0o700)
         if any((ROOT/k).exists() for k in ('分发清单.json','library/current.json','kbplus-manifest.json')):
             raise ValueError('请将空库包解压到独立目录，不能覆盖已有版本。')
         self.lock=threading.RLock()
@@ -32,11 +39,14 @@ class Hub:
             try:
                 with self.path.open('x',encoding='utf8') as f:
                     json.dump(dict(id=secrets.token_hex(16),version=VERSION,autoArchive=True,autoDraft=True,interval=5,
-                                   maintenance=False,maintenanceHours=24,automation=None),f,indent=2)
+                                   maintenance=False,maintenanceHours=24,automation=None,enhancements=DEFAULT),f,indent=2)
             except FileExistsError:pass
         self.settings=self.read_settings()
+        if get(self.path).get("version")=="1.0.1":
+            # A previously enrolled chat endpoint was authorized only for new arrivals.
+            save(self.path,self.settings)
         self.w=Workbench(inside('入库工作台'))
-        self.inbox=Inbox(ROOT,self.w)
+        self.inbox=Inbox(ROOT,self.w,drop_root=PACKAGE)
         self.lib=Catalog(self.w.home,self.settings['id'])
         self.desk=Desk(self.lib,viewer=self.lib.viewer)
         self.watching=False
@@ -48,9 +58,14 @@ class Hub:
         self.model_busy=None
         self.model_error=''
         self.model_awake=threading.Event()
+        from semantic import Engine
+        self.engine=self.lib.engine=Engine(self)
     def read_settings(self):
         cfg=get(self.path)
         # Old instances keep the operator's chosen intake settings and legacy behavior.
+        if cfg.get('version')=='1.0.1':
+            cfg.update(version=VERSION,enhancements=dict(DEFAULT,review_links="off"))
+        cfg.setdefault('enhancements',dict(DEFAULT))
         cfg.setdefault('automation',None)
         cfg.setdefault('maintenance',False)
         cfg.setdefault('maintenanceHours',24)
@@ -63,6 +78,7 @@ class Hub:
         if type(cfg['interval'])!=int or not 2<=cfg['interval']<=3600:raise ValueError('扫描间隔应在 2 至 3600 秒。')
         if type(cfg['maintenanceHours'])!=int or not 1<=cfg['maintenanceHours']<=720:
             raise ValueError('维护周期应在 1 至 720 小时。')
+        validate_enhancements(cfg['enhancements'])
         if cfg['automation'] is not None:
             from model_service import validate
             validate(cfg['automation'])
@@ -70,10 +86,11 @@ class Hub:
         with self.lock:
             v=self.read_settings()
             for k,val in values.items():
-                if k not in ('autoArchive','autoDraft','automation','maintenance','maintenanceHours'):raise ValueError('无法识别该选项。')
+                if k not in ('autoArchive','autoDraft','automation','maintenance','maintenanceHours','enhancements'):raise ValueError('无法识别该选项。')
                 v[k]=val
             self.validate_settings(v)
             save(self.path,v);self.settings=v
+            self.engine.configure(v)
             return dict(ok=True,message='已更新设置，对新来件生效。',**v)
     def auto(self,sid):
         d=self.w.describe(sid)
@@ -124,6 +141,9 @@ class Hub:
         import maintenance, model_service
         maint=threading.Thread(target=maintenance.worker,args=(self,stop),name='local-maintenance',daemon=True)
         model=threading.Thread(target=model_service.worker,args=(self,stop),name='local-model',daemon=True)
+        self.engine.background=True
+        indexer=threading.Thread(target=self.engine.worker,args=(stop,),name="local-index",daemon=True)
+        indexer.start()
         maint.start()
         model.start()
         self.watching=True
@@ -138,6 +158,7 @@ class Hub:
             self.model_awake.set()
             model.join(timeout=3)
             maint.join()
+            indexer.join(timeout=4)
     def home(self):
         import maintenance, model_service
         self.settings=self.read_settings()
@@ -150,12 +171,14 @@ class Hub:
         for d in stats['sources']:
             if d.get('conflict') or d['status']=='failed':
                 issues.append(dict(name=d['name'],error='收录要求冲突' if d.get('conflict') else '预检失败，请核对文件与依赖'))
-        return dict(watching=self.watching,scanError=bool(self.failure),lastScan=self.last_scan,interval=self.settings['interval'],
+        self.engine.configure(self.settings)
+        features=self.engine.status()
+        return dict(enhancements=features,watching=self.watching,scanError=bool(self.failure),lastScan=self.last_scan,interval=self.settings['interval'],
             maintenance=maintenance.summary(self,options=self.settings),automation=model_service.summary(self),
             autoArchive=self.settings['autoArchive'],autoDraft=self.settings['autoDraft'],
-            version=VERSION,model=capabilities(),recent=docs[:12],queue=q,issues=issues,
+            version=VERSION,model={**capabilities(),"semantic":bool(features["indexed"] or inside("本地向量.json").is_file())},recent=docs[:12],queue=q,issues=issues,
             counts=dict(received=len(docs),published=len(published),points=sum(d['points'] for d in published),
                 pending=sum(d['status'] not in ('published','withdrawn','superseded','failed') for d in docs),
                 drafts=stats['pending_drafts'],instructions=len(q),issues=len(issues),bytes=sum(d['size'] for d in docs)),
             categories=[dict(name=k,count=n) for k,n in Counter(d['category'] for d in published if d['category']).most_common()],
-            paths=dict(input=str(ROOT/'输入'),only=str(ROOT/'输入'/'仅主库'),preinput=str(ROOT/'预输入')))
+            paths=dict(input=str(PACKAGE/'输入'),only=str(PACKAGE/'输入'/'仅主库'),preinput=str(PACKAGE/'预输入'),data=str(ROOT)))

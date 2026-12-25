@@ -118,7 +118,7 @@ class _Public:
                     raise _Input("当前资料发生变化，请刷新。")
                 item = _meta(x)
                 item.update({k: x[k] for k in ("scope", "page", "reference", "preview",
-                             "match_offset", "match_reference") if x.get(k) is not None})
+                             "match_offset", "match_reference","retrieval","similarity") if x.get(k) is not None})
                 params = parse_qs(urlsplit(ref).query)
                 if "start" in params:
                     rows = db.execute(_CLAIMS + """
@@ -128,7 +128,8 @@ class _Public:
                     kind = x["scope"].removeprefix("published_")
                     same = [r for r in rows if kind not in ("point","summary") or r["kind"] == kind]
                     if same:
-                        r = next((r for r in same if x["preview"] in r["claim"]), same[0])
+                        r = next((r for r in same if r["pid"]==x.get("point_id")),
+                                 next((r for r in same if x["preview"] in r["claim"]),same[0]))
                         proof = self._proof(db, r)
                         item.update(point_id=r["pid"], evidence_reference=proof["reference"],
                                     page_reference=proof["page_reference"], block_reference=proof["block_reference"],
@@ -220,9 +221,28 @@ class _Public:
 
     def associate(self, point_id, space, limit, cross, offset):
         _bounds(offset, limit, 30)
-        if space != "point":
-            raise _Input("知识点联想支持 point。跨文献相似度请用 kb_plus_explore。")
+        from semantic import SPACES
+        if space not in SPACES:
+            raise _Input("可选 point、mechanism、function 或 structure。")
         origin = self.proof(point_id)
+        try:
+            dense=self.lib.engine.nearby(point_id,space,cross) if self.lib.engine else None
+        except Exception:
+            dense=None
+        if dense is not None:
+            with closing(self.viewer.db()) as db:
+                db.execute("BEGIN")
+                rows={r['pid']:r for r in db.execute(_CLAIMS+" AND p.kind='point'")}
+                if point_id not in rows:
+                    raise _Input("知识点已换版，请重新检索。")
+                valid=[(pid,s) for pid,s in dense if pid in rows and pid!=point_id
+                       and (not cross or rows[pid]["sid"]!=origin["source_id"])]
+                items=[dict(**self._proof(db, rows[pid]), score=round(score,6),space=space)
+                       for pid,score in valid[offset:offset+limit]]
+                return dict(**_page(items,offset,limit,len(valid)),method="cosine",space=space,warning=_WARNING)
+        if space!="point":
+            return dict(**_page([],offset,limit),method="unavailable",space=space,
+                        warning="未启用四空间、索引未就绪或该知识点缺少此侧面的可靠依据。")
         terms = set(query_terms(origin["claim"]))
         found = []
         with closing(self.viewer.db()) as db:
@@ -285,6 +305,7 @@ def app(hub):
     except ImportError as exc:
         raise RuntimeError("只读 MCP 需要可选依赖。请在运行本程序的 Python 环境安装 mcp>=1.12,<2。") from exc
 
+    hub.engine.background=True
     read = _Public(hub)
     server = FastMCP("本地知识库", instructions=(
         "先用 kb_lookup 查资料，按 reference 回读。point_id 可用 kb_proofs 找到引文及上下文。"
@@ -311,7 +332,13 @@ def app(hub):
     def kb_status() -> dict[str, Any]:
         """当前公开版本的资料数、知识点数及主类。工作台草稿不计入。"""
         docs = read.lib.docs()
+        from enhancements import offer
+        hub.engine.refresh()
+        choice=offer(hub.read_settings())
         return dict(documents=len(docs), points=sum(d["points"] for d in docs),
+                    enhancements=dict(hybrid=hub.engine.hybrid,four_spaces=hub.engine.four,
+                                      review_links=hub.engine.chat,pdf_cache=hub.engine.pdf_cache),
+                    enhancement_offer={k:choice[k] for k in ("needs_confirmation","question","features")},
                     main_only=sum(d["main_only"] for d in docs),
                     categories=dict(Counter(d["category"] for d in docs)),
                     scope="当前发布版。仅核验只返回通过本地复核的知识点。")
@@ -373,7 +400,7 @@ def app(hub):
     @register
     def kb_associate(point_id: str, space: str = "point", limit: int = 6,
                      verified_only: bool = False, cross_source: bool = True, offset: int = 0) -> dict[str, Any]:
-        """依据共享词项找相关知识点。所有候选均已本地复核，联系本身仍是探索线索。"""
+        """按 point、mechanism、function 或 structure 找已复核知识点。关系只作线索。"""
         return read.associate(point_id,space,limit,cross_source,offset)
 
     @register

@@ -1,6 +1,11 @@
 # 本机实例和资料
 /.deploy/
 /.venv/
+/.models/
+*.safetensors
+*.pt
+*.onnx
+*.bin
 /输入/
 /预输入/
 /入库工作台/

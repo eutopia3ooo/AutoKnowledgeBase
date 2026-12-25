@@ -198,8 +198,11 @@ class Inbox:
     settle_seconds = 1.0
     lease_seconds = 3600
 
-    def __init__(self, root, w):
+    def __init__(self, root, w, drop_root=None):
         self.root = Path(root)
+        self.drop_root = self.root if drop_root is None else Path(drop_root)
+        if self.drop_root.resolve()!=self.drop_root or self.drop_root not in (self.root,self.root.parent):
+            raise ValueError("投递目录必须位于当前发布包。")
         self.w = w
         if (not self.root.is_absolute() or self.root.resolve() != self.root
                 or Path(w.home) != self.root / _HOME):
@@ -211,7 +214,7 @@ class Inbox:
     def _path(self, name, *, create=False):
         # Validate each component without following existing parent junctions.
         parts = _parts(name)
-        p = self.root
+        p = self.drop_root if parts[0] in (_PRE,_IN) else self.root
         for i, piece in enumerate(parts):
             p /= piece
             directory = create or i < len(parts) - 1

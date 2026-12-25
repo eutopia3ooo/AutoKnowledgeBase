@@ -4,7 +4,7 @@ from contextlib import closing
 from urllib.parse import urlsplit, parse_qs, quote
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json, re, threading, webbrowser, sqlite3, secrets
-from kb4.archive import ROOT
+from kb4.archive import APP
 from intake_lab.workbench import make_ref
 from runtime import VERSION
 import deposit
@@ -121,12 +121,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(dict(error='仅限本机同源请求。'),403)
         if u.path in STATIC:
             file=STATIC[u.path];mime=MIME[file.rsplit('.',1)[1]]
-            return self.send_bin((ROOT/'ui'/file).read_bytes(),mime+'; charset=utf-8')
+            return self.send_bin((APP/'ui'/file).read_bytes(),mime+'; charset=utf-8')
         if u.path=='/favicon.ico':return self.send_bin(b'','image/x-icon',204)
         values=parse_qs(u.query,max_num_fields=60)
         def param(k,default=''):return values.get(k,[default])[0]
         def n(k,d):return int(param(k,d))
         lib=h.lib
+        h.engine.background=True
         sid=param('sid')
         if u.path=='/api/health':
             return self.send_json(dict(version=VERSION,instance=s.instance,ready=True,watching=h.watching,

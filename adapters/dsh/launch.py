@@ -9,8 +9,16 @@ import shutil
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[2]
+CODE = Path(__file__).resolve().parents[2]
+# A packaged app/ owns the manifest and adapters. Its workspace owns the entry point and instructions.
+ROOT = (CODE.parent if CODE.name == "app" and not (CODE / "AGENTS.md").exists()
+        and not (CODE / "deploy.py").exists() else CODE)
 HEADLESS = ["headless", "--permission-mode", "workspace-write", "-"]
+
+
+def missing_files():
+    required = (ROOT / "AGENTS.md", ROOT / "deploy.py", CODE / "manifest.json")
+    return [p.relative_to(ROOT).as_posix() for p in required if not p.is_file() or p.resolve() != p]
 
 
 def discover(explicit=None):
@@ -48,6 +56,10 @@ def task(offline):
         f"只在当前根目录执行 {command}，然后执行 python -B deploy.py status。"
         "不要自行增加参数或换到其他工作区。如果命令被拒绝或失败，请停止并说明原因。"
         "请根据运行结果简要报告是否启动成功、服务地址、自动收件状态和可选依赖缺口。"
+        "若 enhancement_offer.needs_confirmation 为 true，依据 features 说明混合检索、四空间关联、"
+        "模型联想与复核、PDF 坐标缓存的推荐与限制，向用户转述 question。"
+        "模型联想需要四空间和获授权的聊天模型，会发送已发布原文片段，含旧资料。"
+        "未答复时新库保持基础版，已有库保留设置。固定任务到此结束，不替用户选择或追加配置命令。"
     )
 
 
@@ -61,11 +73,20 @@ def _status():
     return data
 
 
+def with_offer(report):
+    """Surface the verified local offer even when headless output is suppressed or a service is reused."""
+    offer = report["deployment"].get("enhancement_offer")
+    if report["ok"] and isinstance(offer, dict):
+        report["enhancement_offer"] = offer
+        if offer.get("needs_confirmation") is True:
+            report["notice"] = offer.get("question") or "要按推荐自动选配、逐项选择，还是保持基础版？"
+    return report
+
+
 def launch(*, run=False, dsh=None, offline=False):
     cli = discover(dsh)
     prompt = task(offline)
-    needed = ("AGENTS.md", "deploy.py", "manifest.json")
-    missing = [name for name in needed if not (ROOT / name).is_file() or (ROOT / name).resolve() != ROOT / name]
+    missing = missing_files()
     direct = "python -B deploy.py" + (" --offline" if offline else "")
     if not run:
         return dict(ok=True, dry_run=True, ready=bool(cli and not missing), workspace=str(ROOT),
@@ -77,7 +98,11 @@ def launch(*, run=False, dsh=None, offline=False):
         raise ValueError("未找到 DeepSeek Harness 命令，可用 --dsh 指定本机 dsh 路径，或直接运行 " + direct)
     before = _status()
     if before.get("state") == "running":
-        return dict(ok=True, dry_run=False, invoked=False, reused=True, deployment=before)
+        live = before.get("health") or {}
+        if not (before.get("instance") and live.get("instance") == before["instance"]
+                and live.get("ready") and live.get("watching")):
+            raise ValueError("已有实例未通过健康核验，请检查服务地址、实例编号和监听状态。")
+        return with_offer(dict(ok=True, dry_run=False, invoked=False, reused=True, deployment=before))
     # The task travels as UTF-8 bytes over stdin. No user text, file name, credential or profile is added to the command.
     env = dict(os.environ)
     env.update(PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
@@ -92,7 +117,7 @@ def launch(*, run=False, dsh=None, offline=False):
                   dsh_exit=result.returncode, deployment=after)
     if not report["ok"]:
         report["notice"] = "DSH 未完成或未核实部署。请检查可用模型与工作区权限，也可直接运行 " + direct
-    return report
+    return with_offer(report)
 
 
 def main():

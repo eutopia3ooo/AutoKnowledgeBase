@@ -22,7 +22,7 @@ def hash_file(path):
     with open(path, 'rb') as f:
         return file_digest(f,'sha256').hexdigest()
 
-ROOT=Path(__file__).resolve().parents[1]
+from kb4.archive import ROOT
 BASE=Path(__file__).resolve().parent
 DEFAULT=ROOT/'入库工作台'
 VERSION='paper-v1'

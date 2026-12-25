@@ -1,5 +1,13 @@
 # 用 DeepSeek Harness 部署本地知识库
 
+## 在当前 DSH 工作区选择功能
+
+普通部署可先执行 `python -B deploy.py plan`，仅查看本机条件、推荐和授权状态，不创建实例。计划、部署和 `python -B deploy.py status` 都返回 `enhancement_offer`。当 `needs_confirmation` 为真，按 `features` 说明混合检索、四空间关联、模型联想与复核、PDF 坐标缓存的推荐与限制，再把 `question` 问给用户。未答复时新库维持基础版，已有库保留设置。
+
+明确同意自动选配后使用 `python -B deploy.py --enhancements auto`，明确只要基础版使用 `python -B deploy.py --enhancements basic`。也可只传用户选择的参数，`--hybrid`、`--four-spaces`、`--review-links` 各支持 `on/off/auto`，`--pdf-cache` 支持 `on/off`。逐项开关与整套选项不能混用。示例见[常用适配器说明](../README.md)。
+
+自动选配在条件具备时启用对应模块。模型联想与复核依赖四空间和获准使用的聊天模型，会发送已发布原文片段（包括旧资料）。向云端转发前，先确认可外发的范围及可能的费用。
+
 ## 在当前 DSH 工作区接入模型
 
 已获授权且有可用的本机模型或 Agent 网关时，直接让当前 DSH 在完整解压根目录执行以下命令。用实际标识和端口替换占位符。默认以同一模型的新请求复核，另选复核模型时在第一条命令末尾加 `--review-model "REVIEW_MODEL" --review-port REVIEW_PORT`。
@@ -13,7 +21,7 @@ python -B deploy.py status
 
 ## 通过适配器发起基础部署
 
-此入口只提供一项任务，按根目录的 AGENTS.md 启动同目录的知识库。需要本机已有 DeepSeek Harness，且其 headless 命令可以使用你选定的模型和工作区权限。适配器无需安装额外 DSH 插件，不会为你设置账户、模型或权限。
+此入口只提供一项任务，按根目录的 AGENTS.md 启动同目录的知识库。此固定任务不额外运行计划、接入模型或开启增强选项。需要本机已有 DeepSeek Harness，且其 headless 命令可以使用你选定的模型和工作区权限。适配器无需安装额外 DSH 插件，不会为你设置账户、模型或权限。
 
 ## 先预览
 
@@ -34,6 +42,8 @@ python -B adapters/dsh/launch.py --run
 如果系统找不到命令，可用 `--dsh` 指定本机已安装的 dsh.cmd、dsh.exe 或 dsh 完整路径。Windows 桌面版也会按当前用户的应用安装目录查找。
 
 脚本会把工作目录设为解压根目录，先通过 `deploy.py status` 校验程序状态。已有健康服务时直接复用。否则运行 `dsh headless --permission-mode workspace-write -`，通过标准输入传递固定的 UTF-8 任务。任务要求只查看根目录 AGENTS.md 部署段落，执行 `python -B deploy.py` 和 `python -B deploy.py status`，保留原设置，不增加模型参数。适配器带 `--offline` 时只在部署命令上追加同名参数。结束后脚本会独立核对实际健康接口中的实例编号和收件监听状态。请以返回的 `deployment.url` 和 `deployment.health` 为准。
+
+新启动和复用实例时，顶层 `enhancement_offer` 都来自已核验的本地回包。若 `needs_confirmation` 为真，`notice` 同步显示提问。请发起交接的 Agent 把推荐选项与问题转给用户，到此结束本次固定任务。不要根据推荐替用户做决定。
 
 **调用 DSH 可能产生模型费用，可能将任务及工作区上下文交给所配置的服务。** 适配器不读取 DSH 的配置、凭证或对话，不会调低审批策略。工作区权限由 DSH 执行。固定任务文本不能代替权限隔离，建议先在新解压的空库使用。
 

@@ -4,7 +4,7 @@ import argparse,sys,os,time,json,sqlite3,threading,hashlib
 from pathlib import Path
 sys.dont_write_bytecode=True
 if sys.version_info<(3,11):raise SystemExit('需要 Python 3.11 或更高版本。')
-from kb4.archive import ROOT,compact,hash_file,get
+from kb4.archive import ROOT,APP,PACKAGE,compact,hash_file,get
 from runtime import Hub,VERSION,capabilities
 
 def parser():
@@ -12,6 +12,13 @@ def parser():
     p.add_argument('--version',action='version',version=VERSION)
     subs=p.add_subparsers(dest='command',required=True)
     def sub(name,help):return subs.add_parser(name,help=help,description=help)
+    s=sub('index','更新本机混合检索及四空间索引。默认按已发布版本增量构建。')
+    s.add_argument('--rebuild',action='store_true',help='丢弃旧的派生向量并完整重算，原件和审核记录保留')
+    s=sub('associate','按指定空间检索已发布知识点的近邻')
+    s.add_argument('point_id')
+    s.add_argument('--space',choices=('point','mechanism','function','structure'),default='point')
+    s.add_argument('--limit',type=int,default=6);s.add_argument('--offset',type=int,default=0)
+    s.add_argument('--same-source',action='store_true',help='也允许同一篇资料中的其他知识点')
     sub('init','在当前程序目录初始化，已有资料保留')
     sub('doctor','检查运行环境及分发文件，不建库')
     sub('status','收件、资料、分类与待审概况')
@@ -58,6 +65,7 @@ def parser():
     s.add_argument('query',nargs='?',default='');s.add_argument('--also',action='append',default=[])
     s.add_argument('--mode',choices=['all','full','main_only'],default='all')
     s.add_argument('--kind',choices=['all','point','summary','page','document'],default='all')
+    s.add_argument('--lexical',action='store_true',help='本次只匹配词项，不调用向量后端')
     s.add_argument('--category');s.add_argument('--facet',default='')
     s.add_argument('--limit',type=int,default=10);s.add_argument('--offset',type=int,default=0)
     s=sub('read','按完整 paper:// 地址回读当前证据')
@@ -87,13 +95,13 @@ def parser():
     return p
 
 def manifest():
-    meta=ROOT/'manifest.json'
+    meta=APP/'manifest.json'
     if not meta.is_file():raise ValueError('缺少 manifest.json，请从完整分发包重新解压。')
     table=get(meta)
     if table['version']!=VERSION or not table.get('files'):raise ValueError('分发清单版本不符。')
     for rel,record in table['files'].items():
-        p=ROOT/rel
-        if not p.is_relative_to(ROOT) or p.resolve()!=p or not p.is_file() or p.stat().st_size!=record['bytes'] or hash_file(p)!=record['sha256']:
+        p=PACKAGE/rel
+        if not p.is_relative_to(PACKAGE) or p.resolve()!=p or not p.is_file() or p.stat().st_size!=record['bytes'] or hash_file(p)!=record['sha256']:
             raise ValueError('缺失或有改动 '+rel)
     return dict(version=VERSION,checked=len(table['files']),passed=True)
 
@@ -146,7 +154,7 @@ def main():
         import subprocess,shutil
         node=shutil.which('node')
         if not node:raise ValueError('未检测到 Node.js，请按 skills/paper-retrieval/METHODS.md 使用本地等效工具。')
-        call=[node,str(ROOT/'skills/paper-retrieval/paper.mjs'),*(['--file',a.file] if a.file else ['--json',a.json])]
+        call=[node,str(APP/'skills/paper-retrieval/paper.mjs'),*(['--file',a.file] if a.file else ['--json',a.json])]
         result=subprocess.run(call,env=dict(os.environ,AKB_PYTHON=sys.executable),capture_output=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         sys.stdout.buffer.write(result.stdout)
         sys.stderr.buffer.write(result.stderr)
@@ -157,8 +165,16 @@ def main():
     if cmd=='mcp' and not capabilities()['mcp']:raise ValueError('当前 Python 环境缺少 mcp，见部署说明。')
     if cmd=='verify':checked=manifest()
     h=Hub();q=h.inbox
+    if cmd=='index':
+        result=h.engine.build(rebuild=a.rebuild)
+        return dict(result,enhancements=h.engine.status())
+    if cmd=='associate':
+        from agent_tools import _Public
+        return _Public(h).associate(a.point_id,a.space,a.limit,not a.same_source,a.offset)
     if cmd=='init':return dict(ok=True,version=VERSION,directory=str(ROOT),counts=h.home()['counts'])
-    if cmd=='status':return h.home()
+    if cmd=='status':
+        from enhancements import offer
+        return dict(h.home(),enhancement_offer=offer(h.settings))
     if cmd=='verify':return dict(package=checked,library=h.w.verify())
     if cmd=='serve':
         from local_web import serve
@@ -179,7 +195,7 @@ def main():
     if cmd=='finish':return q.finish(a.key,a.output,notes=a.notes,links=a.link)
     if cmd=='release':return q.release(a.key,a.reason)
     if cmd=='search':return h.lib.library(h.desk,a.query,a.also,a.facet,mode=a.mode,kind=a.kind,
-                    category=a.category,limit=a.limit,offset=a.offset)
+                    category=a.category,limit=a.limit,offset=a.offset,lexical=a.lexical)
     if cmd=='read':return h.lib.viewer.window(a.reference,a.offset,a.limit)
     if cmd=='region':
         from region import run

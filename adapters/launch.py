@@ -10,7 +10,10 @@ import shutil
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
+CODE = Path(__file__).resolve().parents[1]
+# A packaged app/ owns the manifest and adapters. Its workspace owns the entry point and instructions.
+ROOT = (CODE.parent if CODE.name == "app" and not (CODE / "AGENTS.md").exists()
+        and not (CODE / "deploy.py").exists() else CODE)
 CLIENTS = ("codex", "claude", "dsh", "gemini", "antigravity", "cursor", "opencode", "generic")
 ALIASES = {"claude-code": "claude", "gemini-cli": "gemini"}
 # No shell, session resume, model override, blanket approval or automatic tool grant.
@@ -22,7 +25,7 @@ OPTIONS = {
 
 
 def _helper():
-    p = ROOT / "adapters" / "dsh" / "launch.py"
+    p = CODE / "adapters" / "dsh" / "launch.py"
     if not p.is_file() or p.resolve() != p:
         raise ValueError("请保留完整的 adapters 目录。")
     spec = spec_from_file_location("local_dsh_launcher", p)
@@ -66,8 +69,7 @@ def launch(client="generic", *, run=False, offline=False, cli=None):
     path = _find(client, cli)
     task = helper.task(offline)
     direct = "python -B deploy.py" + (" --offline" if offline else "")
-    missing = [n for n in ("AGENTS.md", "deploy.py", "manifest.json")
-               if not (ROOT/n).is_file() or (ROOT/n).resolve() != ROOT/n]
+    missing = helper.missing_files()
     plan = dict(client=client, workspace=str(ROOT), task=task, direct=direct, missing=missing,
                 ready=bool(path and not missing), command=str(path) if path else None,
                 args=list(OPTIONS.get(client, ())), invoked=False, dry_run=not run)
@@ -82,7 +84,8 @@ def launch(client="generic", *, run=False, offline=False, cli=None):
                     notice="未找到完整程序或客户端。请检查工作区和 --cli 路径，也可复制 --print 的任务。")
     before = helper._status()
     if _healthy(before):
-        return dict(ok=True, client=client, dry_run=False, invoked=False, reused=True, deployment=before)
+        return helper.with_offer(dict(ok=True, client=client, dry_run=False, invoked=False,
+                                      reused=True, deployment=before))
     env = dict(os.environ, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     result = subprocess.run([str(path), *OPTIONS[client]], input=task.encode("utf8"), cwd=ROOT, env=env,
@@ -92,7 +95,7 @@ def launch(client="generic", *, run=False, offline=False, cli=None):
                   invoked=True, client_exit=result.returncode, deployment=after)
     if not report["ok"]:
         report["notice"] = "客户端或服务核验未成功。请检查客户端权限，也可在解压根目录直接运行 " + direct
-    return report
+    return helper.with_offer(report)
 
 
 def main():

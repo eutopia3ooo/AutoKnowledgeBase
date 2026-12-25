@@ -270,6 +270,7 @@
     const title=el('h2','','新关联建议',el('small','',n>list.length?'最近 '+fmt(list.length)+' 条 · 共 '+fmt(n)+' 条':fmt(n)+' 条待核对'));
     requests.replaceChildren(title,...list.map(item=>{
       const row=el('article','proposal',el('p','',item.reason));
+      if(item.review)row.append(small('模型复核 · '+item.review));
       for(const s of item.sources){
         const ref=readURL({sid:s.sid,page:s.page,reference:s.ref});
         const source=link(ref,s.title,'text-link');

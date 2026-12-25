@@ -28,7 +28,7 @@ class Viewer(Workbench):
         c.execute('pragma trusted_schema=off')
         return c
     def _store(self,*args,**kw):raise PermissionError('只读检索')
-    def lookup(self,query,limit=6,*,source_id=None,category=None,main_only=None,verified_only=False,topic=None,offset=0,allowed=None):
+    def lookup(self,query,limit=6,*,source_id=None,category=None,main_only=None,verified_only=False,topic=None,offset=0,allowed=None,_all_hits=False):
         # A document's availability never implies that all of its statements have been checked.
         if type(offset)!=int or offset<0:raise ValueError('偏移应为非负整数')
         self.matched_total=0
@@ -99,7 +99,8 @@ class Viewer(Workbench):
                     text=self._read_page(db,sid,n,ch,rev)
                     add(sid,'published_page',text,make_ref(sid,n,ch,rev),n,0)
             self.matched_total=len(best)
-            return [v[1] for v in sorted(best.values(),key=lambda x:(-x[0],x[1]['sid']))[offset:offset+limit]]
+            ranked=[v[1] for v in sorted(best.values(),key=lambda x:(-x[0],x[1]['sid']))]
+            return ranked if _all_hits else ranked[offset:offset+limit]
     def window(self,reference,offset=0,limit=3000):
         if not 100<=limit<=16000 or offset<0:raise ValueError('每次可读 100 至 16000 字符')
         value=self.read(reference)

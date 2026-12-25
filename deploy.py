@@ -19,9 +19,12 @@ import time
 
 sys.dont_write_bytecode = True
 ROOT = Path(os.path.abspath(__file__)).parent
-RUN = ROOT / ".deploy"
+PACKAGED = (ROOT / "app" / "manifest.json").is_file() and not (ROOT / "manifest.json").exists()
+APP = ROOT / "app" if PACKAGED else ROOT
+DATA = ROOT / "data" if PACKAGED else ROOT
+RUN = DATA / ".deploy"
 STATE = RUN / "state.json"
-VENV = ROOT / ".venv"
+VENV = APP / ".venv"
 LOCAL = VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 NONCE = re.compile("[a-f0-9]{32}")
 FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -47,12 +50,16 @@ def _verify():
         except sqlite3.Error as exc:
             raise ValueError("当前 Python 缺少 SQLite FTS5，请换用支持全文索引的解释器。") from exc
     _regular(ROOT, True)
-    meta = ROOT / "manifest.json"
+    _regular(APP, True)
+    meta = APP / "manifest.json"
     _regular(meta)
     data = json.loads(meta.read_text("utf-8-sig"))
     files = data.get("files")
-    if not isinstance(files, dict) or not {"deploy.py", "requirements.txt", "kb.py", "runtime.py",
-            "local_web.py", "kb4/archive.py", "ui/index.html"}.issubset(files):
+    prefix = "app/" if PACKAGED else ""
+    required = {"deploy.py","AGENTS.md","README.md"} | {prefix+name for name in (
+        "requirements.txt","kb.py","runtime.py","local_web.py","kb4/archive.py","ui/index.html",
+        "semantic.py","embedding_backend.py","enhancements.py","reflection.py","perspectives.py")}
+    if not isinstance(files, dict) or not required.issubset(files):
         raise ValueError("分发清单不完整，请重新解压完整程序。")
     # Validate paths and check shipped modules before importing the application's own manifest checker.
     for name, record in files.items():
@@ -65,19 +72,22 @@ def _verify():
         with path.open("rb") as f:
             if path.stat().st_size != record.get("bytes") or hashlib.file_digest(f, "sha256").hexdigest() != record.get("sha256"):
                 raise ValueError("缺失或有改动 " + name)
-    sys.path.insert(0, str(ROOT))
+    sys.path.insert(0, str(APP))
     from kb import manifest
     return manifest()
 
 
 def _paths():
-    for name in (".deploy", ".venv", "输入", "预输入", "入库工作台", "入库工作台/objects",
-                 "输入/仅主库", "预输入/仅主库", "入库工作台/输入", "AI协作记录", "tomb", "fail"):
+    _regular(DATA, True, True)
+    _regular(VENV, True, True)
+    for name in ("输入","预输入","输入/仅主库","预输入/仅主库"):
         _regular(ROOT / name, True, True)
-    _regular(ROOT / "运行选项.json", optional=True)
-    for db in ("work.sqlite", "收件记录.sqlite", "收件互斥.sqlite", "模型处理.sqlite", "维护记录.sqlite"):
+    for name in (".deploy","入库工作台","入库工作台/objects","入库工作台/输入","AI协作记录","tomb","fail"):
+        _regular(DATA / name, True, True)
+    _regular(DATA / "运行选项.json", optional=True)
+    for db in ("work.sqlite", "收件记录.sqlite", "收件互斥.sqlite", "模型处理.sqlite", "维护记录.sqlite", "语义索引.sqlite"):
         for side in ("", "-wal", "-shm", "-journal"):
-            _regular(ROOT / "入库工作台" / (db + side), optional=True)
+            _regular(DATA / "入库工作台" / (db + side), optional=True)
 
 
 def _environment():
@@ -139,7 +149,7 @@ def _local_probe():
 
 
 def _install():
-    requirement = ROOT / "requirements.txt"
+    requirement = APP / "requirements.txt"
     if requirement.read_text("utf-8-sig").split() != ["PyMuPDF>=1.24.10,<3", "mcp>=1.12,<2"]:
         raise ValueError("请还原分发包附带的依赖清单。")
     if not VENV.exists():
@@ -273,6 +283,7 @@ def _live(row, package, *, reused):
     try:
         home = _get(row["port"], "/api/home", 8 * 1024**2)
         state["counts"] = home["counts"]
+        state["enhancements"] = home["enhancements"]
         state["settings"] = {key:home[key] for key in ("autoArchive", "autoDraft", "interval")}
         if "maintenance" in home:
             m=home["maintenance"]
@@ -345,6 +356,18 @@ def _stopped(package, row=None):
     return data
 
 
+def _apply(hub, args):
+    from enhancements import validate
+    from model_service import attach
+    if args.modules:
+        values = dict(hub.settings["enhancements"], **args.modules)
+        validate(values)
+    if args.model or args.disconnect_model:
+        attach(hub, args)
+    if args.modules:
+        hub.configure(dict(enhancements=values))
+
+
 def _control(args, package):
     row = _state()
     if _busy():
@@ -353,12 +376,11 @@ def _control(args, package):
             return dict(ok=False, state="stopping" if row and row["state"] == "stopping" else "unverified",
                         error="此目录有活动实例，但健康检查暂未确认。未尝试重复启动或按进程号停止。")
         if args.action != "stop":
-            if args.model or args.disconnect_model:
+            if args.model or args.disconnect_model or args.modules:
                 from runtime import Hub
-                from model_service import attach
-                attach(Hub(),args)
+                _apply(Hub(),args)
                 live=_live(row,package,reused=True)
-                if not live or live.get("automation",{}).get("enabled")!=bool(args.model):
+                if not live or ((args.model or args.disconnect_model) and live.get("automation",{}).get("enabled")!=bool(args.model)):
                     raise ValueError("配置已保存，尚未确认运行实例接入。请看 deploy.py status。")
             if args.port and args.port != row["port"]:
                 live["notice"] = "此目录已启动，复用现有地址。如需换端口，请先停止该实例。"
@@ -381,15 +403,13 @@ def _control(args, package):
     selected = _choose(args.offline)
     from runtime import Hub
     hub = Hub()
-    if args.model or args.disconnect_model:
-        from model_service import attach
-        attach(hub,args)
+    _apply(hub,args)
     summary = hub.home()
     row = dict(**selected, root=str(ROOT), instance=secrets.token_hex(16), version=package["version"],
                settings=dict(autoDraft=summary["autoDraft"], autoArchive=summary["autoArchive"], interval=summary["interval"],
                              maintenance=summary["maintenance"]["enabled"],
                              maintenanceHours=summary["maintenance"]["hours"]),
-               counts=summary["counts"], state="prepared" if args.prepare_only else "starting",
+               counts=summary["counts"], enhancements=summary["enhancements"], state="prepared" if args.prepare_only else "starting",
                port=0 if args.prepare_only else args.port)
     _save(row)
     if args.prepare_only:
@@ -413,7 +433,7 @@ def _control(args, package):
 
 def main():
     p = argparse.ArgumentParser(description="校验、初始化并启动本机知识库。")
-    p.add_argument("action", nargs="?", choices=("start", "status", "stop"), default="start")
+    p.add_argument("action", nargs="?", choices=("start", "status", "stop","plan"), default="start")
     p.add_argument("--port", type=int, default=0, help="默认由本机选择空闲端口")
     p.add_argument("--offline", action="store_true", help="不创建虚拟环境，不下载或安装依赖")
     p.add_argument("--prepare-only", action="store_true", help="仅初始化，不启动服务")
@@ -424,6 +444,15 @@ def main():
     p.add_argument("--disconnect-model",action="store_true",help="停用常驻模型，恢复原先的收件设置")
     p.add_argument("--_serve", help=argparse.SUPPRESS)
     p.add_argument("--_probe", action="store_true", help=argparse.SUPPRESS)
+    # Do not import any project helper before the distribution has been checked.
+    for flag in ("hybrid","four-spaces","review-links"):
+        p.add_argument("--"+flag,choices=("auto","on","off"))
+    p.add_argument("--enhancements",choices=("auto","basic"),help="仅在用户确认后自动选配或保持基础版")
+    p.add_argument("--pdf-cache", choices=("on","off"))
+    p.add_argument("--embedding-backend", choices=("auto","cpu","cuda","service","off"),dest="backend")
+    p.add_argument("--bge-path",type=Path,dest="model_path")
+    p.add_argument("--embedding-model")
+    p.add_argument("--embedding-port",type=int)
     args = p.parse_args()
     supplied=any(x is not None for x in (args.model,args.model_port,args.review_model,args.review_port))
     if (supplied or args.disconnect_model) and args.action!="start":
@@ -436,19 +465,32 @@ def main():
     if args.action != "start" and (args.prepare_only or args.port):
         raise ValueError("指定端口和仅初始化只用于启动命令。")
     package = _verify()
+    from enhancements import controls
+    args.modules=controls(args)
+    if args.modules and args.action not in ("start","plan"):
+        raise ValueError("可选模块配置只用于启动或更新实例。")
     if args._probe:
         return _probe()
     _paths()
+    from enhancements import preview
+    if args.action=="plan":
+        if "decision" in args.modules:
+            raise ValueError("plan 只预览硬件和后端，不确认或更改选项。")
+        return dict(ok=True,state="plan",version=package["version"],enhancement_offer=preview(args.modules))
     if args._serve:
         return _serve(args._serve)
     if args.action != "start" and not RUN.exists():
-        return _stopped(package)
+        return dict(_stopped(package),enhancement_offer=preview({}))
+    DATA.mkdir(mode=0o700, exist_ok=True)
     RUN.mkdir(mode=0o700, exist_ok=True)
     _regular(RUN, True)
     with _gate("control.lock", 60) as acquired:
         if not acquired:
             raise RuntimeError("另一次部署仍在处理，请稍后查看状态。")
-        return _control(args, package)
+        report=_control(args, package)
+        if args.action!="stop" and report.get("ok"):
+            report["enhancement_offer"]=preview({})
+        return report
 
 
 if __name__ == "__main__":

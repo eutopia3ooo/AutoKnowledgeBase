@@ -1,8 +1,4 @@
-"""Offline, bounded housekeeping for the running local service.
-
-Only the maintenance log is locked for the duration of a pass. The intake gate
-and the paper database stay available. No scheduler, model or network required.
-"""
+"""Bounded housekeeping. Optional semantic link review never takes the intake gate."""
 from __future__ import annotations
 
 import hashlib
@@ -136,6 +132,13 @@ def _inspect(hub, cursor, stop):
 def _perform(hub, limit, *, expected=None, stop=None):
     # Separate SQLite gate is also released on process failure. The latest
     # maintenance stamp is rechecked inside the gate against competing workers.
+    hub.engine.refresh()
+    if hub.engine.four and stop is not None and not hub.engine.complete():
+        return False
+    if hub.engine.four and stop is None:
+        result=hub.engine.build()
+        if not result["ok"] or result.get("busy"):
+            raise ValueError(result.get("error","索引正在构建，完成后再运行关联检查。"))
     with _log(hub,True) as db:
         last = _last(db)
         if expected is not None and last.get("num",0)!=expected:
@@ -147,7 +150,7 @@ def _perform(hub, limit, *, expected=None, stop=None):
         report["discovery"] = dict(created=0,scanned=0)
         if not report["warnings"] and stamp and stamp!=hashlib.sha256().hexdigest():
             from association import discover
-            report["discovery"] = discover(hub,limit=limit)
+            report["discovery"] = discover(hub,limit=limit,stop=stop)
         if stop and stop.is_set():
             return False
         if not report["discovery"].get('ok',True):

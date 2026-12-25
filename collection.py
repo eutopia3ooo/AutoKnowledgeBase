@@ -11,11 +11,41 @@ from intake_lab.published import Viewer
 def normal(s):
     return ' '.join(unicodedata.normalize("NFKC",s).casefold().split())
 
+
+def fuse(literal,dense,kind,q,offset,limit):
+    """Weighted reciprocal ranks, with guaranteed precedence for literal phrase hits."""
+    def key(r):
+        if kind=='all': return r['sid']
+        if kind=='page': return (r['sid'],r['page'])
+        return r['sid'],r['reference'],r.get('point_id')
+    merged={}
+    scores=Counter()
+    exact=set()
+    for i,r in enumerate(literal):
+        k=key(r)
+        merged[k]=dict(r,retrieval='lexical')
+        scores[k]+=1/(20+i)
+        if normal(q) in normal(r["preview"]) or r.get('match_reference'):
+            exact.add(k)
+    for i,r in enumerate(dense):
+        k=key(r)
+        scores[k]+=.9/(20+i)
+        if k not in merged:
+            merged[k]=r
+        else:
+            merged[k].update(retrieval='hybrid',similarity=r['similarity'])
+    ranked=sorted(merged,key=lambda k:(k not in exact,-scores[k]))
+    end=offset+limit
+    return dict(items=[merged[k] for k in ranked[offset:end]],total=len(ranked),
+                next_offset=end if end<len(ranked) else None,retrieval='hybrid')
+
+
 class Catalog:
     def __init__(self,home,stamp):
         self.viewer=Viewer(home)
         self.stamp=stamp
         self._graph=None
+        self.engine=None
 
     def docs(self,public=True):
         with closing(self.viewer.db()) as db:
@@ -62,7 +92,7 @@ class Catalog:
         return dict(doc=doc,pages=list(pages),page=page,text=t[offset:end],characters=len(t),offset=offset,
                     next_offset=end if end<len(t) else None,reference=ref,claims=claims)
 
-    def find(self,q='',*,category=None,allowed=None,mode='all',kind='all',limit=20,offset=0):
+    def find(self,q='',*,category=None,allowed=None,mode='all',kind='all',limit=20,offset=0,lexical=False):
         if mode not in ('all','main_only','full') or not 1<=limit<=100 or offset<0:raise ValueError('无效范围或分页。')
         if kind not in ('all','point','summary','document','page'):raise ValueError('无效的检索范围。')
         q=q.strip()
@@ -73,11 +103,13 @@ class Catalog:
         def result(d,preview,ref,page,scope):
             return dict(d,preview=preview[:450],reference=ref,page=page,scope=scope)
         if not docs:return dict(items=[],total=0,next_offset=None)
+        dense=self.engine.search(q,docs,kind) if q and self.engine and not lexical else []
         if q and kind=='all':
-            hits=self.viewer.lookup(q,limit,offset=offset,allowed=set(docs))
+            hits=self.viewer.lookup(q,limit,offset=offset,allowed=set(docs),_all_hits=bool(dense))
             for x in hits:
                 if x['sid'] in docs:
                     items.append(dict(result(docs[x['sid']],x['preview'],x['reference'],x['page'],x['scope']),match_offset=x.get('match_offset',0),match_reference=x.get('match_reference')))
+            if dense:return fuse(items,dense,kind,q,offset,limit)
             total=self.viewer.matched_total
             return dict(items=items,total=total,next_offset=offset+limit if offset+limit<total else None)
         def matches(text):
@@ -92,7 +124,7 @@ class Catalog:
                         pre=matches(row['claim'])
                         if pre is None:continue
                         x=self.viewer._proof(db,row)
-                        items.append(result(d,pre,x['reference'],x['page'],kind))
+                        items.append(dict(result(d,pre,x['reference'],x['page'],kind),point_id=x['pid']))
                     continue
                 for p in db.execute("select * from active_pages where sid=? order by n",(sid,)):
                     ref=make_ref(sid,p['n'],p['channel'],p['revision'])
@@ -102,6 +134,7 @@ class Catalog:
                     else:pre=matches(' · '.join(filter(None,[d['title'],d['category'],*d['topics']])))
                     if pre is not None:items.append(dict(result(d,pre if q else '',ref,p['n'],kind),match_offset=max(0,normal(text).find(normal(q))) if kind=='page' else 0))
                     if kind!='page':break
+        if dense:return fuse(items,dense,kind,q,offset,limit)
         return dict(items=items[offset:offset+limit],total=len(items),next_offset=offset+limit if offset+limit<len(items) else None)
 
     def library(self,desk,q='',also=(),facet='',**params):
