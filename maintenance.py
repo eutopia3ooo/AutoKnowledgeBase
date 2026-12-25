@@ -211,14 +211,8 @@ def worker(hub,stop):
             cfg=hub.read_settings()
             if cfg["maintenance"] and cfg.get("automation"):
                 # Debounce the successive original / accepted / rechecked publications of one receipt.
-                from model_service import _db
-                if hub.model_busy:continue
-                with _db(hub) as journal:
-                    if (journal is not None and journal.execute("select 1 from sqlite_master where name='dispatch'").fetchone()
-                            and journal.execute("""select 1 from dispatch where seq>? and
-                                state in ('running','waiting','retry','pending') and due<=? limit 1""",
-                                (cfg['automation']['after'],time.time()+60)).fetchone()):
-                        continue
+                from model_service import intake_due
+                if intake_due(hub):continue
             if not cfg["maintenance"]:
                 change_due=hub.maintenance_due=None
                 sequence=None

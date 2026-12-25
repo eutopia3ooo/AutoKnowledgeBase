@@ -60,9 +60,15 @@
   }
   function warn(t=''){
     $('error').textContent=t;$('error').hidden=!t;
-    if(t)$('error').scrollIntoView({block:'nearest'});
   }
-  const message=e=>e.message==='Failed to fetch'?'无法连接本机服务，请确认服务仍在运行。':e.message||'读取失败，请重试。';
+  function message(e){
+    const text=String(e?.message||'');
+    if(e?.name==='TypeError'&&/fetch|network/i.test(text))return '暂时连不上知识库。';
+    if(/版本|不一致|重新打开/.test(text))return '资料有变化，请重新打开。';
+    if(/找不到|不存在|撤回|请选择一份/.test(text))return '找不到这份资料，请返回资料库。';
+    if(/关键词|检索最多/.test(text))return '请缩短关键词。';
+    return '暂时无法读取，请稍后再试。';
+  }
   async function get(path,params={}){
     const query=new URLSearchParams(params).toString();
     const r=await fetch('/api/'+path+(query?'?'+query:''),{mode:'same-origin',redirect:'error',cache:'no-store',headers:{Accept:'application/json'}});
@@ -252,15 +258,17 @@
       small('第 '+(Math.floor(offset/20)+1)+' / '+Math.max(1,Math.ceil(data.total/20))+' 页'),buttonPage('下一页',data.next_offset));
   }
   const taskStage={
-    queued:'排队中', classify:'自动分类', extract:'提炼核心知识', select:'全篇筛选', review:'自动复核知识点',
-    gaps:'检查遗漏', repair:'自动修复', commit:'正在提交', quality:'原文自动复核',
-    recheck:'再次自动复核', retry:'正在重试', deferred:'已回队 · 自动复核', error:'处理异常', done:'已完成'
+    queued:'等待处理', classify:'自动分类', extract:'提炼核心知识', select:'全篇筛选', review:'筛选与核证',
+    gaps:'复读留空段', repair:'补全证据', commit:'正在入库', quality:'核对原页',
+    recheck:'集中补查', retry:'处理重试', deferred:'等待补充原文', error:'处理异常', done:'已完成'
   };
   const retrying=t=>t.state==='retry'||t.stage==='retry';
   const requeued=t=>['pending','deferred'].includes(t.state)||t.stage==='deferred';
   function taskLabel(t){
-    if(retrying(t))return t.state==='running'?taskStage.retry:'稍后自动重试';
-    if(requeued(t))return t.stage==='quality'?'原文已回队复核':taskStage.deferred;
+    if(retrying(t))return t.state==='running'?taskStage.retry:'稍后重试';
+    if(t.state==='pending')return '等待补查';
+    if(requeued(t))return t.stage==='quality'?'等待重新识别原页':'等待重新分类';
+    if(t.supplement&&t.stage==='review')return '核对补查结果';
     if(t.stage==='quality'||t.stage==='recheck')return taskStage[t.stage];
     if(t.state==='waiting')return '排队中';
     return taskStage[t.stage]||'处理中';
@@ -277,7 +285,10 @@
     },'quiet task-approve');
     button.setAttribute('aria-haspopup','dialog');
     button.setAttribute('aria-label','直接批准入库 · '+title);
-    return el('div','task-side',badges,button);
+    const menu=el('details','task-options',el('summary','','更多'),button);
+    menu.dataset.sid=t.sid;
+    menu.open=Array.from(document.querySelectorAll('.task-options[open]')).some(d=>d.dataset.sid===t.sid);
+    return el('div','task-side',badges,menu);
   }
   async function approveCore(t,button){
     if(approving||!approval.open||view!=='status'||t.canApprove!==true)return;
@@ -297,9 +308,9 @@
       if(!response.ok||data?.ok!==true||!Number.isInteger(data.approved)){
         throw Error(data?.error||'未收到批准回执，请核对最新进度。');
       }
-      notice='已批准 '+fmt(data.approved)+' 条知识点。未提供证据的段落会继续自动复查。';
+      notice='已批准 '+fmt(data.approved)+' 条知识点。'+(data.gaps_pending>0?'另有 '+fmt(data.gaps_pending)+' 处核心疑点待补查。':'');
     }catch(e){
-      notice=e instanceof TypeError||e instanceof SyntaxError?'未收到批准回执，请核对最新进度。':message(e);
+      notice='请查看最新入库进度。';
     }finally{
       if(view==='status')await load(true);
       approving=false;
@@ -310,39 +321,35 @@
     // A readable receipt grants access to the published original only.
     const title=String(t.title||(doc&&nameOf(doc))||'未命名资料');
     const open=t.readable===true&&(!doc||readable(doc));
-    const stage=taskLabel(t),running=t.state==='running',check=retrying(t)||requeued(t)||t.stage==='error';
+    const stage=taskLabel(t),running=t.state==='running';
     const info=[],badges=el('small','task-stage',stage);
     if(open)info.push('原文可读');
     if(t.approved>0)info.push('已通过 '+fmt(t.approved)+' 条');
-    if(t.pending>0)info.push('待复核 '+fmt(t.pending)+' 条');
+    if(t.pending>0&&!running)info.push(fmt(t.pending)+' 条待补查');
+    if(t.gaps_pending>0&&!running)info.push('原文疑点 '+fmt(t.gaps_pending)+' 处');
     if(t.repaired>0)info.push('已修复 '+fmt(t.repaired)+' 条');
-    if(retrying(t)&&t.attempts>0)info.push('已尝试 '+fmt(t.attempts)+' 次');
     if(Number.isFinite(t.elapsed)&&t.elapsed>=1&&t.state!=='waiting'){
       const m=Math.floor(t.elapsed/60),s=Math.floor(t.elapsed%60);
       info.push(m?fmt(m)+'分'+(s?s+'秒':''):s+'秒');
     }
     const details=el('div','details',open?link(readURL({sid:t.sid}),title,'text-link'):el('span','',title));
-    const side=t.canApprove===true&&t.revision!=null?approvalControl(t,title,badges):badges;
+    const side=!running&&t.canApprove===true&&t.revision!=null?approvalControl(t,title,badges):badges;
     const row=el('article','file-line task-row',details,side);
     if(running)row.classList.add('running');
-    else if(check)row.classList.add('attention');
+    else if(t.stage==='error')row.classList.add('attention');
     if(running&&Number.isFinite(t.total)&&t.total>0&&Number.isFinite(t.done)&&t.done>=0&&t.done<=t.total){
       const track=el('progress','task-meter');
       track.max=t.total;track.value=t.done;
       track.setAttribute('aria-label',title+' · '+stage);
-      badges.append(el('span','task-count',fmt(t.done)+' / '+fmt(t.total)));
+      const unit=({extract:'批',select:'批',review:'条',gaps:'段',quality:'页',recheck:'项'})[t.stage]||'';
+      badges.append(el('span','task-count',fmt(t.done)+' / '+fmt(t.total)+unit));
       row.append(track);
     }
     if(info.length)details.append(el('small','task-info',info.map(x=>el('span','',x))));
-    // Legacy receipts can still carry a generic manual-review instruction.
-    const note=String(t.note||'').trim();
-    if(note&&(check||t.stage==='quality'||t.stage==='recheck')&&!/人工|agent\s*核对|^已有草稿，待核对[。.]?$/i.test(note)){
-      row.append(el('p','task-note',note));
-    }
     return row;
   }
   function paperTasks(){
-    const order=['running','retry','pending','deferred','waiting'];
+    const order=['running','waiting','retry','pending','deferred'];
     const recent=new Map((home.recent||[]).map(d=>[d.sid,d]));
     const tasks=new Map();
     const entries=home.automation?.tasks;
@@ -365,10 +372,17 @@
     if(a?.enabled&&(!hasTasks||a.error||!a.running)){
       const label=a.error?'模型处理暂缓':!a.running?'已配置模型':a.busy?'模型正在处理':a.retry?'稍后自动重试':a.waiting?'等待模型处理':'自动入库已启用';
       items.push(label);
-      if(a.retry)items.push(fmt(a.retry)+' 篇待重试');
+    }
+    const usage=a?.callUsage?.intake;
+    if(a?.enabled&&usage?.calls){
+      const parts=['本次运行入库请求 '+fmt(usage.calls)+' 次'];
+      if(usage.prompt_tokens_reports>0){
+        parts.push('输入 '+fmt(usage.prompt_tokens)+' token'+(usage.prompt_tokens_reports<usage.calls?'（部分回报）':''));
+      }
+      items.push(parts.join('，'));
     }
     if(m?.enabled){
-      items.push(!m.ok?'维护异常':m.running?'正在维护':m.lastRun?'上次维护 '+date(m.lastRun):'每 '+fmt(m.hours)+' 小时维护');
+      items.push(!m.ok?'维护稍后继续':m.running?'正在维护':m.lastRun?'上次维护 '+date(m.lastRun):'每 '+fmt(m.hours)+' 小时维护');
     }
     note.hidden=!items.length;
     note.textContent=items.join('　·　');
@@ -392,20 +406,46 @@
   function status(){
     const tasks=paperTasks(),c=home.counts;
     activity(tasks.size>0);
-    $('counts').replaceChildren(...[[c.received,'已接收'],[c.published,'已发布'],[c.pending,'待处理'],[c.drafts,home.automation?.enabled?'复核队列':'草稿待审'],[c.issues,'异常']].map(([v,k])=>el('span','',el('strong','',fmt(v)),k)));
     const issues=home.issues||[];
-    $('issues').hidden=!issues.length;
-    $('issues').replaceChildren(el('h2','','异常'),el('ul','',issues.map(x=>el('li','',el('strong','',x.name),'　'+x.error))));
+    const extra=issues.length?[issues.length,'受阻']:[c.instructions||0,'预输入'];
+    $('counts').replaceChildren(...[[c.received,'已接收'],[c.published,'原文可读'],[c.pending,'待处理'],[home.automation?.enabled?c.points:c.drafts,home.automation?.enabled?'知识点':'草稿待审'],extra].map(([v,k])=>el('span','',el('strong','',fmt(v)),k)));
+    const panel=$('issues'),expanded=panel.querySelector('details')?.open;
+    panel.hidden=!issues.length;
+    panel.replaceChildren();
+    if(issues.length){
+      const groups=new Map();
+      for(const x of issues){
+        const reason=String(x.error||'');
+        const label=x.name==='收件服务'?'收件暂时中断':/冲突|模式不同/.test(reason)?'已保留原收录方式':
+          /格式|不支持/.test(reason)?'请换用支持的格式':/加密|密码/.test(reason)?'请上传解锁后的文件':'暂时无法收录';
+        if(!groups.has(label))groups.set(label,new Set());
+        groups.get(label).add(x.name);
+      }
+      const summary=el('summary','',groups.size===1?[...groups.keys()][0]:'部分资料未收录');
+      const fold=el('details','issue-list',summary);
+      fold.open=!!expanded;
+      for(const [label,names] of groups){
+        if(groups.size>1)fold.append(small(label));
+        fold.append(el('ul','',[...names].map(n=>el('li','',n))));
+      }
+      panel.append(fold);
+    }
     const recent=(home.recent||[]).filter(d=>!tasks.has(d.sid));
+    function recentInfo(d){
+      const completed=home.automation?.completed?.[d.sid];
+      const count=completed?.publication===d.publication?completed?.archived:0;
+      const summary=d.main_only?'仅主库':!readable(d)?'普通收录':d.points?fmt(d.points)+' 条核心知识':'仅保留原文';
+      return [d.category,summary,count>0&&d.points>0?fmt(count)+' 处仅留原文':'',date(d.updated)].filter(Boolean).join(' · ');
+    }
     $('recent-section').hidden=tasks.size>0&&!recent.length;
     $('recent').replaceChildren(...(recent.length?recent.map(d=>
       el('div','file-line',el('div','details',readable(d)?link(readURL(d),nameOf(d),'text-link'):el('span','',nameOf(d)),
-        small([d.category,d.main_only?'仅主库':'普通收录',date(d.updated)].filter(Boolean).join(' · '))),
+        small(recentInfo(d))),
         small(statusText[d.status]||d.status))):[el('p','hint','暂无收件记录。')]));
     const queue=home.queue||[];
     $('queue').hidden=!queue.length;
     $('queue').replaceChildren(el('h2','','预输入 · '+fmt(queue.length)),...queue.map(x=>el('div','file-line',
-      el('div','details',el('p','',x.preview||x.name),x.main_only&&small('仅主库'),x.reason&&small(x.reason)),
+      el('div','details',el('p','',x.preview||x.name),x.main_only&&small('仅主库')),
       small(statusText[x.state]||x.state))));
   }
   // Leave the displayed revision in place while an approval is being confirmed.
@@ -413,7 +453,7 @@
   async function refreshStatus(){
     if(view!=='status'||document.hidden||polling||approving||approval.open||!window.getSelection().isCollapsed)return;
     // Rebuilding task and recent rows must not discard keyboard focus.
-    if(document.activeElement?.matches('#status :is(a,button):focus-visible'))return;
+    if(document.activeElement?.matches('#status :is(a,button,summary):focus-visible'))return;
     const id=seq;
     polling=true;
     try{

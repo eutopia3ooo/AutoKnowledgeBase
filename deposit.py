@@ -116,7 +116,7 @@ def _result(hub, item):
     sid = item.get("sid")
     main = item["main_only"]
     if item.get("error") or not sid:
-        return dict(ok=True, status="failed", main_only=main, message="原件已保留，检查未通过。请到进度页查看。")
+        return dict(ok=True, status="failed", main_only=main, message="原件已保留，暂未收录。")
     duplicate = (item.get("result") or "").startswith("duplicate")
     if not duplicate:
         try:
@@ -128,20 +128,20 @@ def _result(hub, item):
     status = d["status"]
     conflict = bool(d.get("mode_conflict") or (duplicate and main != actual))
     if conflict:
-        message = "已有同一份原件，收录方式不同，已保留原记录。请让 AI 助手核对。"
+        message = "已有这份资料，已保留原收录方式。"
     elif duplicate:
         message = "已有相同文件，未重复收录。"
     elif status == "published":
         message = "已整篇收录，可在资料库阅读。" if actual else "已发布，可在资料库阅读。"
     elif status == "failed":
-        message = "原件已保留，检查未通过。请到进度页查看。"
+        message = "原件已保留，暂未收录。"
     elif status == "review":
         message = "已收到，草稿待审核。"
     elif (status in ("class_review","proposed") and hub.settings.get("automation")
           and (not actual or hub.settings["autoArchive"])):
         message = "已收到，交给模型整理。"
     else:
-        message = "已收到，等待核对。"
+        message = "已收到。"
     return dict(ok=True, status=status, sid=sid, main_only=actual or (main and not duplicate),
                 duplicate=duplicate, conflict=conflict, message=message)
 

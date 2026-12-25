@@ -59,7 +59,7 @@ def attach(hub,args):
     if not old:
         with closing(hub.lib.viewer.db()) as db:
             cfg['after']=db.execute('SELECT coalesce(max(seq),0) FROM events').fetchone()[0]
-    return hub.configure(dict(automation=cfg,maintenance=True))
+    return hub.configure(dict(automation=cfg,maintenance=True,**getattr(args,'budget',{})))
 
 
 @contextmanager
@@ -90,6 +90,19 @@ def _db(hub,write=False):
             raise
 
 
+def intake_due(hub, seconds=60):
+    """Do not start background model work between two receipts or just before a retry."""
+    if getattr(hub,'model_busy',None):return True
+    cfg=hub.read_settings().get('automation')
+    if not cfg:return False
+    with _db(hub) as db:
+        if db is None or not db.execute("select 1 from sqlite_master where name='dispatch'").fetchone():
+            return False
+        return bool(db.execute("""select 1 from dispatch where seq>? and
+                   (state='running' or (state in ('waiting','retry','pending','deferred') and due<=?)) limit 1""",
+                   (cfg['after'],time.time()+seconds)).fetchone())
+
+
 def summary(hub):
     cfg=hub.settings.get('automation')
     result=dict(enabled=bool(cfg),running=bool(cfg and hub.watching),busy=bool(hub.model_busy),
@@ -98,6 +111,9 @@ def summary(hub):
                 waiting=0,retry=0,held=0,tasks=[],nextRetry=None,last=None,error=hub.model_error if cfg else '')
     if not cfg:
         return result
+    from kbplus.providers import usage_snapshot
+    result.update(callUsage=usage_snapshot(),budget={k:hub.settings.get(k) for k in
+                  ('modelWindow','modelWorkers','gapReview','perspectives')})
     result.update(model=cfg['primary']['name'],reviewer=(cfg['review'] or cfg['primary'])['name'])
     try:
         with _db(hub) as db:
@@ -113,6 +129,14 @@ def summary(hub):
                 if state=='retry':
                     result['nextRetry']=due
             result['tasks']=_tasks(hub,db,boundary)
+            if db.execute("select 1 from sqlite_master where name='progress'").fetchone():
+                from intake_lab.workbench import parse
+                result['completed']={}
+                for key,raw in db.execute("""select d.sid,p.details from dispatch d join progress p using(sid)
+                        where d.seq>? and d.state='published' order by d.updated desc limit 12""",boundary):
+                    saved=parse(raw)
+                    if saved.get('publication'):
+                        result['completed'][key]=dict(publication=saved['publication'],archived=saved.get('archived',0))
             last=db.execute("""SELECT sid,state,updated,note FROM dispatch
                           WHERE seq>? AND tries>0 ORDER BY updated DESC LIMIT 1""",boundary).fetchone()
             if last:
@@ -158,6 +182,11 @@ def _tasks(hub,db,boundary):
             visible=doc['status']=='published' and bool(doc['visible'])
             if visible and parse(doc['manifest']).get('core_stage') not in ('original','pending'):
                 continue
+            if visible:
+                snapshot=parse(doc['manifest'])
+                if snapshot.get('core_stage')=='pending':
+                    info['supplement']=True
+                    info['gaps_pending']=len(snapshot.get('gaps_pending',{}))
             if row['state']!='running':
                 counts=dict(work.execute("select state,count(*) from points where sid=? group by state",(sid,)))
                 info.update(approved=counts.get('accepted',0),pending=counts.get('pending',0)+counts.get('needs_edit',0))
@@ -204,7 +233,7 @@ def _process(hub,stop,settings):
         db.execute("""update dispatch set state='retry',due=0,note='恢复上次进度' where state='running'
                       and not exists(select 1 from progress p where dispatch.sid=p.sid and p.expires>?)""",(now,))
         row=db.execute("""select * from dispatch where seq>? and state in ('waiting','retry','pending','deferred')
-                       and due<=? order by due,seq limit 1""",(cfg['after'],now)).fetchone()
+                       and due<=? order by case state when 'waiting' then 0 when 'retry' then 1 else 2 end,due,seq limit 1""",(cfg['after'],now)).fetchone()
         if not row:return more
         sid=row['sid']
         db.execute("update dispatch set state='running',updated=?,note='' where sid=?",(now,sid))
@@ -225,6 +254,8 @@ def _process(hub,stop,settings):
     def report(stage,done,total,**kw):
         if stage=='review_gap' and 'pending' in kw:
             kw['gaps_pending']=kw.pop('pending')
+        if stage=='recheck':
+            details['supplement']=True
         stage={'review_gap':'gaps','quality_recheck':'quality'}.get(stage,stage)
         details.update(stage=stage,done=done,total=total,**kw)
         with _db(hub,True) as db:
@@ -266,13 +297,22 @@ def _process(hub,stop,settings):
         workers=settings.get('modelWorkers',0) or (2 if (os.cpu_count() or 1)>=8 else 1)
         if row['state'] in ('retry','deferred','pending'):
             workers=1
+        if phase=='pending':details['supplement']=True
         return auto_one(hub,primary,review,stop=cancelled,allowed={sid},workers=workers,
                         progress=report,recheck=phase=='pending')
     keeper=threading.Thread(target=heartbeat,daemon=True)
     keeper.start()
     hub.model_busy=sid
     try:
-        outcome=process()
+        # An in-flight maintenance call may outlive cancellation. Let it finish first.
+        from reflection import _SLOT
+        if _SLOT.acquire(timeout=60):
+            try:
+                outcome=process()
+            finally:
+                _SLOT.release()
+        else:
+            outcome=dict(status='retry',reason='等待后台推理请求结束。')
     except Exception as exc:
         from pipeline import _error
         outcome=dict(status='retry',reason=_error(exc))
@@ -287,9 +327,10 @@ def _process(hub,stop,settings):
     delay={'waiting':5,'pending':45,'deferred':min(21600,300*2**min(n-1,7)),
            'retry':min(1800,10*2**min(n-1,8))}.get(state,0)
     note=str(outcome.get('reason') or '资料状态已更新')[:300]
-    details.update({k:outcome[k] for k in ('approved','pending','repaired','archived','gaps_pending') if k in outcome})
+    details.update({k:outcome[k] for k in ('approved','pending','repaired','archived','gaps_pending','publication') if k in outcome})
     if state in ('published','pending','retry'):
         details.update(stage={'published':'done','pending':'recheck','retry':'retry'}[state])
+    if state=='pending':details['supplement']=True
     with _db(hub,True) as db:
         if not db.execute('update progress set details=?,expires=0 where sid=? and token=?',
                           (json.dumps(details),sid,token)).rowcount:

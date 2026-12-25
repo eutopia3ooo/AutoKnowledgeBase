@@ -134,7 +134,7 @@ class Engine:
         self.configure(hub.settings)
 
     def configure(self,cfg):
-        options = cfg["enhancements"],cfg["automation"]
+        options = cfg["enhancements"],cfg["automation"],cfg.get("perspectives","auto")
         with self.guard:
             if self._settings == options:
                 return
@@ -145,9 +145,10 @@ class Engine:
                 embedding_backend.release(self.plan)
             self._settings = deepcopy(options)
             self.plan,self.hybrid,self.four,self.chat = plan,hybrid,four,chat
+            self.model_axes = chat and options[2]!="local"
             self.enabled = hybrid or four
             self.stamp = digest(compact(["m3-2",plan.get("fingerprint"),hybrid,four,
-                                         cfg["automation"]["primary"] if chat else None]).encode())
+                                         cfg["automation"]["primary"] if self.model_axes else None]).encode())
             self.error=self.search_error=''
             self.last={}
 
@@ -257,7 +258,7 @@ class Engine:
         if (stop and (stop.is_set() or getattr(self.hub,"model_busy",None))) or stamp!=self.stamp:
             raise InterruptedError
         cfg=self.hub.read_settings()
-        if (cfg["enhancements"],cfg["automation"])!=self._settings:
+        if (cfg["enhancements"],cfg["automation"],cfg.get("perspectives","auto"))!=self._settings:
             raise InterruptedError
 
     def _build_one(self,db,doc,stamp,stop,dim,version,delta,stats):
@@ -300,7 +301,10 @@ class Engine:
             for i in range(0,len(needed),8):
                 self._check(stamp,stop)
                 part=needed[i:i+8]
-                facets=extract(self.hub,part,use_model=self.chat,stop=stop)
+                if stop and self.model_axes:
+                    from model_service import intake_due
+                    if intake_due(self.hub):raise InterruptedError
+                facets=extract(self.hub,part,use_model=self.model_axes,stop=stop)
                 for r in part:
                     for lane,text in facets.get(r["pid"],{}).items():
                         if lane in SPACES[1:] and text.strip():
@@ -447,11 +451,12 @@ class Engine:
 
     def worker(self,stop):
         from embedding_backend import warmup
+        from model_service import intake_due
         token=None
         while not stop.is_set():
             try:
                 self.refresh()
-                if self.enabled and not getattr(self.hub,"model_busy",None):
+                if self.enabled and not intake_due(self.hub):
                     with closing(self.hub.lib.viewer.db()) as db:
                         seq=db.execute("select max(seq) from events").fetchone()[0]
                     current=(seq,self.stamp)

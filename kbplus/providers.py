@@ -1,11 +1,47 @@
 """Optional adapters. This module never discovers a backend or sends anything on import."""
 from __future__ import annotations
-import json,http.client,threading
+import json,http.client,threading,time
 
 _connections=threading.local()
 from .context import MAX,check_size
 from .level import questions,guidance
 from kb4.archive import compact
+
+_meter_lock=threading.Lock()
+_meter={}
+
+
+def usage_snapshot():
+    """Aggregate counters for this process only. No message content, model names or keys."""
+    with _meter_lock:
+        return {lane:dict(values) for lane,values in _meter.items()}
+
+
+def _account(messages,elapsed,usage,failed):
+    try:
+        task=json.loads(messages[-1]['content']).get('task')
+    except (ValueError,TypeError,KeyError,IndexError,AttributeError):
+        task=None
+    lane=('probe' if task=='probe' else 'perspectives' if task=='perspectives' else
+          'links' if task in ('synthesize_thread','review_thread','reflect','review_reflection') else
+          'intake' if task in ('classify','extract','select_core','review_batch','review_gap_batch','repair_core',
+                               'reconsider','reconsider_batch','confirm_drop') else 'other')
+    counts={}
+    for name,alternative in [('prompt_tokens','input_tokens'),('completion_tokens','output_tokens')]:
+        value=usage.get(name,usage.get(alternative))
+        if type(value) is int and value>=0:counts[name]=value
+    details=usage.get('prompt_tokens_details') or usage.get('input_tokens_details')
+    cached=details.get('cached_tokens') if isinstance(details,dict) else usage.get('cached_tokens')
+    if type(cached) is int and cached>=0:counts['cached_tokens']=cached
+    with _meter_lock:
+        row=_meter.setdefault(lane,dict(calls=0,errors=0,elapsed_ms=0))
+        row['calls']+=1
+        row['errors']+=int(failed)
+        row['elapsed_ms']+=round(elapsed*1000)
+        for k,v in counts.items():
+            row[k]=row.get(k,0)+v
+            row[k+'_reports']=row.get(k+'_reports',0)+1
+
 
 def local_chat(model,port,messages,timeout=300):
     """Trusted human selects a loopback server. No proxy, redirects, keys or model-provided options."""
@@ -20,13 +56,19 @@ def local_chat(model,port,messages,timeout=300):
         if conn is not None:conn.close()
         conn=http.client.HTTPConnection('127.0.0.1',port,timeout=timeout)
     _connections.conn=None
+    start=time.monotonic()
+    usage={}
+    failed=True
     try:
         conn.request('POST','/v1/chat/completions',body=body,headers={'Content-Type':'application/json; charset=utf-8'})
         resp=conn.getresponse()
         if resp.status!=200:raise RuntimeError('本地服务未完成请求，HTTP '+str(resp.status))
         data=resp.read(MAX+1)
         if len(data)>MAX:raise ValueError('本次返回超过 8 MiB，请拆分任务。')
-        answer=json.loads(data)['choices'][0]
+        envelope=json.loads(data)
+        if isinstance(envelope,dict) and isinstance(envelope.get('usage'),dict):
+            usage=envelope['usage']
+        answer=envelope['choices'][0]
         if answer.get('finish_reason') in ('length','content_filter'):
             raise ValueError("回复被模型服务截断，未作为完整提案保存。请换小批次或加长服务输出。")
         text=answer['message']['content']
@@ -34,9 +76,11 @@ def local_chat(model,port,messages,timeout=300):
         if not resp.will_close:
             _connections.conn=conn
             _connections.key=key
+        failed=False
         return text
     finally:
         if _connections.conn is None:conn.close()
+        _account(messages,time.monotonic()-start,usage,failed)
 
 def prompt(task,assessment=None):
     hint=guidance(task['lane'],assessment)

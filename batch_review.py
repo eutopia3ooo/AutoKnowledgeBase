@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-from intake_lab.workbench import code, nonempty
+from intake_lab.workbench import code, compact, nonempty
 
 _RESULTS = (
     '返回格式为 {"items":[{"id":"照抄请求编号","verdict":"approve","reason":"具体依据"}]}，按上述标准选择 verdict。'
@@ -13,10 +13,9 @@ _RESULTS = (
 )
 INSTRUCTIONS = {
     "review_batch": (
-        '你是独立审读者。对照本次 text 和前后文，核对 proposals 中每条陈述是否是值得独立保留的'
-        '核心知识，且给定的连续引文本身足以支持陈述。检查样本、条件、否定、方向、数值和单位。'
-        '只有核心且完全成立才能 approve。明确错误、非核心、重复、存疑用 defer 并说明。'
-        '如仅需补全限定条件、处理跨页语境或扩充短引文，可另用 verdict="repair" 指明疑点。'
+        '结合整篇贡献与原文，一次决定每条知识是否入库。section 指向同编号的原文块，单块直接读 text。'
+        'article 仅供把握全篇，取证只用对应块。原文支持主要意思、没有实质错误就 approve，措辞和次要细节不必修改。'
+        '重复、非核心或明显不成立用 omit。只有足以改变核心结论且有望补证的疑点才 defer。'
         + _RESULTS
     ),
     "review_gap_batch": (
@@ -24,7 +23,7 @@ INSTRUCTIONS = {
         '节选只用于筛查，若有新发现迹象、需要中间段或不能判断就 defer，将自动回读完整原文。'
         '独立审读 blocks，判断每个未拆点的片段是否遗漏独立核心知识。仅有一般背景、支撑细节、'
         '参考资料或重复内容，可以 approve 并说明。若遗漏重要贡献、关键结论或有影响的例外，'
-        '或上下文不明确，返回 defer 并给出具体疑点。不要求每个片段都产生知识点。'
+        '才返回 defer 并给出具体疑点。仅背景、格式或支撑细节不确定也可 approve。不要求每块都产生知识点。'
         + _RESULTS
     ),
     "repair_core": (
@@ -131,6 +130,8 @@ def _decision(item, proposal=None):
         return "pending", "回传提案或引文与已定位原文不一致"
     if verdict == "approve":
         return "approved", reason
+    if proposal and verdict == "omit":
+        return "omit", reason
     if proposal and verdict in ("defer", "repair"):
         conflict = re.search(r"矛盾|错误|相反|不一致|非核心|重复|无关|contradict|incorrect|unrelated", reason, re.I)
         recoverable = re.search(
@@ -208,8 +209,32 @@ def _ordered(function, tasks, workers):
             yield job.result()
 
 
+def review_windows(groups, window):
+    """Share one context per original block, keep every proposal tied to its own block."""
+    sections, proposals, cost = [], [], 0
+    for ctx,items in groups.values():
+        # Avoid resending the title and before/after for each claim.
+        source={k:v for k,v in ctx.items() if k!='title'}
+        title=ctx.get('title','')
+        section=None
+        for item in items:
+            extra=len(compact(item))+32
+            context_cost=len(compact(source))+24 if section is None else 0
+            if proposals and (cost+extra+context_cost>window or len(proposals)>=48):
+                yield dict(title=title,sections=sections),proposals
+                sections,proposals,cost,section=[],[],0,None
+            if section is None:
+                section=f"b{len(sections)+1}"
+                sections.append(dict(id=section,**source))
+                cost+=len(compact(source))+24
+            proposals.append(dict(item,section=section))
+            cost+=extra
+    if proposals:
+        yield dict(title=title,sections=sections),proposals
+
+
 def review_core(rows, checks, coverage, pages, ask, progress=None, *, workers=1,
-                batch_size=8, gap_batch_size=4, repair=True, gap_policy=None):
+                batch_size=8, gap_batch_size=4, repair=True, gap_policy=None, window=None, previous=()):
     """Review all supplied drafts. The caller decides what, if anything, can be published.
 
     ask(task, _validate=callback, **payload) may cache valid replies. Use a fresh reviewer
@@ -219,7 +244,7 @@ def review_core(rows, checks, coverage, pages, ask, progress=None, *, workers=1,
         type(x) is not int or x < 1 for x in (batch_size, gap_batch_size)
     ):
         raise ValueError("复核并发数应为 1 或 2，每批数量应为正整数")
-    approved, pending, gaps_pending = {}, {}, {}
+    approved, pending, gaps_pending, omitted = {}, {}, {}, {}
     repaired = 0
     source = {code([bid, item]): item for bid,row in rows.items() for item in row["claims"]}
     keys = [code([bid, item]) for _,bid,item in checks]
@@ -247,11 +272,27 @@ def review_core(rows, checks, coverage, pages, ask, progress=None, *, workers=1,
 
     def judge(job):
         ctx, proposals = job
+        if len(ctx.get('sections',()))==1:
+            ctx=dict(title=ctx["title"],**{k:v for k,v in ctx["sections"][0].items() if k!="id"})
+            proposals=[{k:v for k,v in p.items() if k!="section"} for p in proposals]
+        if gap_policy=='core' and window:
+            ids={p['id'] for p in proposals}
+            # Give the reviewer a compact article-wide view only when a paper spans batches.
+            if len(ids)<len(checks) or previous:
+                from core_select import _themes
+                other=[dict(page=c['page'],claim=p['claim']) for c,items in groups.values()
+                       for p in items if p['id'] not in ids]
+                ctx=dict(ctx,article=dict(accepted=_themes(previous),other=_themes(other)))
         answers = _verdicts(ask, "review_batch", proposals, **ctx)
         result = []
         for proposal in proposals:
             rid = proposal["id"]
-            status, note = _decision(answers.get(rid), proposal)
+            answer = answers.get(rid)
+            if answer and 'section' in answer and answer['section']!=proposal.get('section'):
+                answer=None
+            if gap_policy=='core' and answer and answer.get('verdict') in ('approve','omit') and not _reason(answer,''):
+                answer=dict(answer,reason='模型明确判定，未附额外说明。')
+            status, note = _decision(answer, proposal)
             revised = None
             if repair and status == "repair":
                 try:
@@ -265,10 +306,12 @@ def review_core(rows, checks, coverage, pages, ask, progress=None, *, workers=1,
 
     def show():
         if progress:
-            progress("review", len(approved)+len(pending), len(checks), approved=len(approved),
+            progress("review", len(approved)+len(pending)+len(omitted), len(checks), approved=len(approved),
                      pending=len(pending), repaired=repaired)
     show()
     jobs = ((ctx, batch) for ctx,group in groups.values() for batch in _batches(group, batch_size, 8500))
+    if window:
+        jobs=review_windows(groups,window)
     for result in _ordered(judge, jobs, workers):
         for rid, status, note, updated in result:
             _, bid, claim, key = lookup[rid]
@@ -281,7 +324,7 @@ def review_core(rows, checks, coverage, pages, ask, progress=None, *, workers=1,
                 claim.update(updated)
                 key = replacement
                 repaired += 1
-            target = approved if status == "approved" else pending
+            target = approved if status == "approved" else omitted if status=="omit" and window else pending
             target[key] = note
         show()
 
@@ -301,6 +344,10 @@ def review_core(rows, checks, coverage, pages, ask, progress=None, *, workers=1,
         except ValueError as exc:
             gaps_pending[bid] = str(exc)
             continue
+        if gap_policy=='core':
+            # Deliberate omissions are source-only. Do not simulate an independent model verdict.
+            entry["review_scope"]="source_only"
+            continue
         rid = f"g{len(blanks)+1}"
         gap_ids[rid] = bid
         blanks.append(dict(id=rid, reason=entry["reason"], **ctx))
@@ -308,11 +355,11 @@ def review_core(rows, checks, coverage, pages, ask, progress=None, *, workers=1,
     def check_gaps(batch):
         context = dict(title=blanks[0]['title']) if gap_policy else {}
         return batch, _verdicts(ask, "review_gap_batch", batch, **context)
-    done = len(gaps_pending)
-    if empty and progress:
+    done = len(empty)-len(blanks)
+    if empty and progress and gap_policy!='core':
         progress("review_gap", done, len(empty), pending=len(gaps_pending))
     from intake_budget import gap_batches
-    batches = (gap_batches(blanks, balanced=gap_policy=='balanced') if gap_policy else
+    batches = (gap_batches(blanks, balanced=gap_policy=='balanced',budget=window or 11200) if gap_policy else
                _batches(blanks, gap_batch_size, 9600))
     reread = set()
     def evaluate(selected, *, second=False):
@@ -338,6 +385,8 @@ def review_core(rows, checks, coverage, pages, ask, progress=None, *, workers=1,
                 progress("review_gap", done, len(empty), pending=len(gaps_pending))
     evaluate(batches)
     if reread:
-        evaluate(gap_batches((b for b in blanks if b['id'] in reread),balanced=False),second=True)
+        evaluate(gap_batches((b for b in blanks if b['id'] in reread),balanced=False,budget=window or 11200),second=True)
 
-    return dict(approved=approved, pending=pending, gaps_pending=gaps_pending, repaired=repaired)
+    result=dict(approved=approved, pending=pending, gaps_pending=gaps_pending, repaired=repaired)
+    if omitted:result['omitted']=omitted
+    return result

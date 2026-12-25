@@ -38,7 +38,7 @@ def demo():
               hybrid="off",four_spaces="on",review_links="on")
     cfg=dict(primary=dict(name="think",port=30002),review=dict(name="check",port=30003),after=0)
     h.configure(dict(enhancements=opts,automation=cfg))
-    assert h.read_settings()['gapReview']=='balanced'
+    assert h.read_settings()['gapReview']=='core'
     h.configure(dict(gapReview='full'))
     assert h.read_settings()['gapReview']=='full'
     asked=[]

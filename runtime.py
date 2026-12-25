@@ -10,7 +10,7 @@ from inbox import Inbox
 from collection import Catalog
 from kbplus.service import Desk
 
-VERSION='1.0.3'
+VERSION='1.0.4'
 from enhancements import DEFAULT,validate as validate_enhancements
 CONFIG='运行选项.json'
 def capabilities():
@@ -65,10 +65,13 @@ class Hub:
         # Old instances keep the operator's chosen intake settings and legacy behavior.
         if cfg.get('version')=='1.0.1':
             cfg.update(version=VERSION,enhancements=dict(DEFAULT,review_links="off"))
-        if cfg.get('version')=='1.0.2':
+        if cfg.get('version') in ('1.0.2','1.0.3'):
+            if cfg.get('gapReview')=='balanced':cfg['gapReview']='core'
             cfg['version']=VERSION
         cfg.setdefault('modelWorkers',0)
-        cfg.setdefault('gapReview','balanced')
+        cfg.setdefault('gapReview','core')
+        cfg.setdefault('modelWindow',24000)
+        cfg.setdefault('perspectives','auto')
         cfg.setdefault('enhancements',dict(DEFAULT))
         cfg.setdefault('automation',None)
         cfg.setdefault('maintenance',False)
@@ -82,8 +85,12 @@ class Hub:
         if type(cfg['interval'])!=int or not 2<=cfg['interval']<=3600:raise ValueError('扫描间隔应在 2 至 3600 秒。')
         if type(cfg['maintenanceHours'])!=int or not 1<=cfg['maintenanceHours']<=720:
             raise ValueError('维护周期应在 1 至 720 小时。')
-        if cfg['gapReview'] not in ('balanced','full'):
-            raise ValueError('留空复核可选 balanced 或 full。')
+        if type(cfg['modelWindow'])!=int or not 4000<=cfg['modelWindow']<=96000:
+            raise ValueError('模型正文窗口应在 4000 至 96000 字符之间。')
+        if cfg['perspectives'] not in ('auto','local'):
+            raise ValueError('侧写可选 auto 或 local。')
+        if cfg['gapReview'] not in ('core','balanced','full'):
+            raise ValueError('留空复核可选 core、balanced 或 full。')
         if type(cfg['modelWorkers'])!=int or cfg['modelWorkers'] not in (0,1,2):
             raise ValueError('模型并发可选 0 自动、1 串行或 2 并行。')
         validate_enhancements(cfg['enhancements'])
@@ -94,7 +101,7 @@ class Hub:
         with self.lock:
             v=self.read_settings()
             for k,val in values.items():
-                if k not in ('autoArchive','autoDraft','automation','maintenance','maintenanceHours','enhancements','modelWorkers','gapReview'):raise ValueError('无法识别该选项。')
+                if k not in ('autoArchive','autoDraft','automation','maintenance','maintenanceHours','enhancements','modelWorkers','gapReview','modelWindow','perspectives'):raise ValueError('无法识别该选项。')
                 v[k]=val
             self.validate_settings(v)
             save(self.path,v);self.settings=v

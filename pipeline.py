@@ -53,13 +53,19 @@ def _json(text):
 
 _INSTRUCTIONS = {
     "classify": (
-        '根据题名及抽样原文自主编目。可以创建新目录、保留特例或暂缓。候选仅供参考。'
+        '根据题名和原文自主编目。可创建新目录，拿不准时选择合适的上位分类。'
         '返回 {"category":"一级类名","topics":["自选主题"],"reason":"简短依据"}。'
         '不可靠时返回 {"defer":true,"reason":"缺口"}。不得改写明确指定的目录或收录模式。'
     ),
     "extract": EXTRACT_INSTRUCTIONS,
     **REVIEW_INSTRUCTIONS,
     "select_core": SELECT_INSTRUCTIONS,
+    "reconsider_batch": (
+        '逐项处理文献中的核心疑点。编号对应独立原文和原提案，禁止拼接或跨项引用。'
+        '原意有依据可 keep。只修复决定结论的错误或缺失限定，revise 需给出同一 text 内与旧引文重叠的逐字引文。'
+        '非核心、重复、明显不成立用 drop。返回 {"items":[{"id":"p1","action":"keep|revise|drop",'
+        '"reason":"简短依据","proposal":{"claim":"仅修订时填写","quote":"原文"}}]}。'
+    ),
     "reconsider": (
         '结合此前疑点、原文和语境，重新判断陈述及核心性。无问题可返回 {"action":"keep"}。'
         '非核心、重复或证据否定时用 {"action":"drop","reason":"依据"}。能修正则返回 '
@@ -343,13 +349,19 @@ def auto_one(hub, primary, reviewer=None, *, stop=None, allowed=None, workers=1,
             raise _Changed("原页缺失或页数已变化")
         if progress and not src.get("publication"):
             progress("classify", 0, 1)
-        route = None if src.get("publication") else _classify(w, primary, src, pages, stop=stop)
+        try:
+            route = None if src.get("publication") else _classify(w, primary, src, pages, stop=stop)
+        except _Defer:
+            # Taxonomy uncertainty alone must not hold up a readable original.
+            route = dict(category=src['policy'].get('category') or '未分类',
+                         topics=src['policy'].get('topic_path') or ['待整理'],reason='分类暂不明确，先保存原文。')
         if src["policy"]["main_only"]:
             item.update(_auto_whole(w, src, primary, route, stop))
         else:
             process = recheck_core if recheck else run_core
+            policy=hub.read_settings()
             item.update(process(w, src, primary, reviewer, pages, route, stop, progress, workers,
-                                gap_review=hub.read_settings().get("gapReview","balanced")))
+                                gap_review=policy.get("gapReview","core"), window=policy.get("modelWindow",24000)))
     except _Changed as exc:
         item.update(status="changed", reason=_error(exc))
     except _Defer as exc:

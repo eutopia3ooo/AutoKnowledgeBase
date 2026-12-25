@@ -125,26 +125,29 @@ def execute():
         assert h.lib.read(sid)['text'] and h.lib.get_doc(sid)['points']==0
         h=Hub()
         advance(sid,'pending')
-        assert counts['extract']==1 and counts['classify']==1 and counts['select_core']==1,counts
+        assert counts['extract']==1 and counts['classify']==1 and counts['select_core']==0,counts
         assert h.lib.get_doc(sid)['points']==1 and len(h.w.pending(sid))==1
         assert not h.lib.find('pendingprobe')['items']
         approve_via_web(sid)
         assert h.w.verify()['passed']
         sid=submit(2)
         advance(sid,'pending')
-        advance(sid,'pending')
         advance(sid,'published')
-        assert counts['reconsider']==2 and h.lib.get_doc(sid)['points']==1 and not h.w.pending(sid)
+        assert counts['reconsider']==1 and h.lib.get_doc(sid)['points']==1 and not h.w.pending(sid)
+        h.configure(dict(gapReview='full'))
         mode='gap'
         sid=submit(3)
         advance(sid,'pending')
         assert h.lib.get_doc(sid)['points']==0
         advance(sid,'published')
         assert h.lib.get_doc(sid)['points']==1
+        h.configure(dict(gapReview='core'))
+        previous=counts['review_gap_batch']
         mode='none'
         sid=submit(4)
         advance(sid,'published')
         assert h.lib.get_doc(sid)['points']==0 and h.lib.read(sid)['text']
+        assert counts['review_gap_batch']==previous
         mode='many'
         sid=submit(5)
         advance(sid,'published')

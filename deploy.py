@@ -364,6 +364,8 @@ def _apply(hub, args):
         validate(values)
     if args.model or args.disconnect_model:
         attach(hub, args)
+    elif args.budget:
+        hub.configure(args.budget)
     if args.modules:
         hub.configure(dict(enhancements=values))
 
@@ -376,7 +378,7 @@ def _control(args, package):
             return dict(ok=False, state="stopping" if row and row["state"] == "stopping" else "unverified",
                         error="此目录有活动实例，但健康检查暂未确认。未尝试重复启动或按进程号停止。")
         if args.action != "stop":
-            if args.model or args.disconnect_model or args.modules:
+            if args.model or args.disconnect_model or args.modules or args.budget:
                 from runtime import Hub
                 _apply(Hub(),args)
                 live=_live(row,package,reused=True)
@@ -437,6 +439,10 @@ def main():
     p.add_argument("--port", type=int, default=0, help="默认由本机选择空闲端口")
     p.add_argument("--offline", action="store_true", help="不创建虚拟环境，不下载或安装依赖")
     p.add_argument("--prepare-only", action="store_true", help="仅初始化，不启动服务")
+    p.add_argument("--model-window",type=int,help="单批正文字符预算，4000 至 96000")
+    p.add_argument("--model-workers",type=int,choices=(0,1,2),help="0 自动，1 串行，2 双路")
+    p.add_argument("--gap-review",choices=("core","balanced","full"),help="留空段复核方式")
+    p.add_argument("--perspectives",choices=("auto","local"),help="四空间侧写，可单独选本地规则")
     p.add_argument("--model",help="接入已授权的本机模型，自动分类、提炼、复核和发布新来件")
     p.add_argument("--model-port",type=int,help="本机聊天接口端口")
     p.add_argument("--review-model",help="可选的复核模型，默认使用同一模型的新上下文")
@@ -454,6 +460,12 @@ def main():
     p.add_argument("--embedding-model")
     p.add_argument("--embedding-port",type=int)
     args = p.parse_args()
+    args.budget={k:v for k,v in dict(modelWindow=args.model_window,modelWorkers=args.model_workers,
+                                        gapReview=args.gap_review,perspectives=args.perspectives).items() if v is not None}
+    if args.budget and (args.action!="start" or args.disconnect_model):
+        raise ValueError("用量设置只用于启动或更新实例。")
+    if args.model_window is not None and not 4000<=args.model_window<=96000:
+        raise ValueError("模型窗口需在 4000 至 96000 字符之间。")
     supplied=any(x is not None for x in (args.model,args.model_port,args.review_model,args.review_port))
     if (supplied or args.disconnect_model) and args.action!="start":
         raise ValueError("模型设置只用于启动和更新运行实例。")
@@ -488,6 +500,9 @@ def main():
         if not acquired:
             raise RuntimeError("另一次部署仍在处理，请稍后查看状态。")
         report=_control(args, package)
+        if args.model:
+            from kbplus.providers import usage_snapshot
+            report['probeUsage']=usage_snapshot().get('probe',{})
         if args.action!="stop" and report.get("ok"):
             report["enhancement_offer"]=preview({})
         return report

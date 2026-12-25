@@ -43,11 +43,11 @@ def _selection(answer, allowed):
     return set(keep), reason.strip()[:1200]
 
 
-def _windows(proposals):
+def _windows(proposals, budget=_PROPOSAL_CHARS):
     first, size = 0, 2
     for i, entry in enumerate(proposals):
         cost = len(compact(entry)) + 1
-        if first < i and size + cost > _PROPOSAL_CHARS:
+        if first < i and size + cost > budget:
             yield first, i
             first, size = i, 2
         size += cost
@@ -81,7 +81,7 @@ def _choose(ask, batch, **context):
         raise
 
 
-def select_core(rows, checks, coverage, pages, title, ask, progress=None, *, previous=()):
+def select_core(rows, checks, coverage, pages, title, ask, progress=None, *, previous=(), window=_PROPOSAL_CHARS):
     """Update the extraction in place and return one audit entry per exclusion."""
     if not checks:
         return []
@@ -95,7 +95,7 @@ def select_core(rows, checks, coverage, pages, title, ask, progress=None, *, pre
         raise ValueError('筛选候选与留空块冲突')
 
     overview = _overview(pages)
-    windows = list(_windows(proposals))
+    windows = list(_windows(proposals,window))
     retained, excluded = list(previous), {}
     if progress:
         progress('select', 0, len(windows))

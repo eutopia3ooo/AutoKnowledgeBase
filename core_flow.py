@@ -31,7 +31,7 @@ def cached_model(w, src, primary, reviewer, stop):
     def ask(task, _validate=None, **data):
         _check_stop(stop)
         endpoint = reviewer if task in ('review_batch','review_gap_batch','confirm_drop') else primary
-        key = code(['wire-2',sid, src['rev'], src.get('publication'), src.get('event'), task,
+        key = code(['wire-3',sid, src['rev'], src.get('publication'), src.get('event'), task,
                     _INSTRUCTIONS[task], endpoint, data])
         with closing(w.db()) as db:
             row = db.execute("select reply from core_cache where sid=? and k=?", (sid,key)).fetchone()
@@ -111,12 +111,16 @@ def _pin(w,db,src,pending):
 def _finish(batch,db,src,primary,reviewer,ids,result,coverage,stop,*,retry=False):
     sid = src['sid']
     yes, wait, gaps = result['approved'], result['pending'], result['gaps_pending']
-    if set(ids)!=yes.keys()|wait.keys() or yes.keys()&wait.keys() or len(set(ids.values()))!=len(ids):
+    omitted=result.get('omitted',{})
+    if (set(ids)!=yes.keys()|wait.keys()|omitted.keys() or len(ids)!=len(yes)+len(wait)+len(omitted)
+            or len(set(ids.values()))!=len(ids)):
         raise _Changed('复核记录与提案不一致')
     actor = '复核/'+reviewer[0]
     for key,pid in ids.items():
         if key in yes:
             batch.review(pid,'accepted',actor,yes[key])
+        elif key in omitted:
+            batch.review(pid,'rejected',actor,'只保留原文。'+omitted[key][:1500])
         else:
             db.execute("update points set note=? where pid=? and state='pending'",(wait[key],pid))
             batch._event(db,sid,'core_deferred',pid=pid,reason=wait[key])
@@ -125,21 +129,22 @@ def _finish(batch,db,src,primary,reviewer,ids,result,coverage,stop,*,retry=False
         if section.get('extraction_pending'):
             gaps[bid] = section['extraction_pending']
             fields.pop('confirmation',None)
-        if section['decision']=='no_claim' and not fields.get('confirmation') and bid not in gaps:
+        source_only=fields.get('review_scope')=='source_only'
+        if section['decision']=='no_claim' and not source_only and not fields.get('confirmation') and bid not in gaps:
             raise _Changed('留空未复核')
-        batch._event(db,sid,'ai_section_review',bid=bid,stamp=src['stamp'],reviewer=actor,
+        batch._event(db,sid,'ai_section_review',bid=bid,stamp=src['stamp'],reviewer=None if source_only else actor,
                      objection=gaps.get(bid),**fields)
     mode = 'same_model_fresh_context' if primary[0].casefold()==reviewer[0].casefold() else 'separate_models'
     batch._event(db,sid,'ai_pipeline',producer='AI/'+primary[0],reviewer=actor,review_mode=mode,
                  primary_model=primary[0],review_model=reviewer[0],retry=retry,drafts=len(ids),approved=len(yes),
-                 unresolved=len(wait),gaps_pending=len(gaps),repaired=result['repaired'],main_only=False)
+                 unresolved=len(wait),source_only=len(omitted),gaps_pending=len(gaps),repaired=result['repaired'],main_only=False)
     rounds = src['rounds'] + int(retry)
-    archived = 0
-    if rounds >= 2 and (wait or gaps):
+    archived = len(omitted)
+    if retry and (wait or gaps):
         # No silent approval. Preserve every disputed draft, objection and source block in the journal.
         for key,note in wait.items():
-            batch.review(ids[key],'rejected',actor,'多轮仍缺乏可靠依据，本轮不收为知识点。'+note[:1650])
-        archived = len(wait)+len(gaps)
+            batch.review(ids[key],'rejected',actor,'补查后仍缺乏可靠依据，本轮不收为知识点。'+note[:1650])
+        archived += len(wait)+len(gaps)
         batch._event(db,sid,'core_unresolved_archived',gaps=gaps,items=[ids[k] for k in wait],rounds=rounds)
         wait, gaps = {}, {}
     reason = '核心知识复核完成' if not wait and not gaps else '仅发布已核实的知识，疑点自动回队'
@@ -147,24 +152,24 @@ def _finish(batch,db,src,primary,reviewer,ids,result,coverage,stop,*,retry=False
     _check_stop(stop)
     note = f"已通过 {out['approved']} 条"
     if archived:
-        note += f"，{archived} 处仍缺证据，仅保留原文和处理记录"
+        note += f"，{archived} 处仅保留原文和处理记录"
     if wait or gaps:
         note += f"，{len(wait)} 条知识、{len(gaps)} 处原文将自动复核。"+next(iter(wait.values() or gaps.values()),'')
     return dict(out,drafts=len(ids),gaps=len(coverage),repaired=result['repaired'],reason=note[:300],archived=archived)
 
 
-def run_core(w,src,primary,reviewer,pages,route,stop=None,progress=None,workers=1,*,gap_review='balanced'):
+def run_core(w,src,primary,reviewer,pages,route,stop=None,progress=None,workers=1,*,gap_review='core',window=24000):
     sid = src['sid']
     if not src.get('publication'):
         src = _open(w,src,primary,route,stop)
     policy = src['policy']
     route = dict(category=policy['category'],topics=policy['topic_path'])
     ask = cached_model(w,src,primary,reviewer,stop)
-    rows,checks,gaps,coverage = extract_core(w,src,pages,route,ask,progress,workers=workers,auto_requeue=True)
-    excluded = select_core(rows,checks,coverage,pages,policy['title'],ask,progress)
+    rows,checks,gaps,coverage = extract_core(w,src,pages,route,ask,progress,workers=workers,window_chars=window,auto_requeue=True)
+    excluded = [] if gap_review=='core' else select_core(rows,checks,coverage,pages,policy['title'],ask,progress,window=window)
     gaps = len(coverage)
     result = review_core(rows,checks,coverage,pages,ask,progress,workers=workers,
-                         gap_policy=gap_review if checks else 'full')
+                         gap_policy=gap_review,window=window,repair=False)
     if progress:
         progress('commit',0,1)
     with w.tx() as db:
@@ -175,12 +180,71 @@ def run_core(w,src,primary,reviewer,pages,route,stop=None,progress=None,workers=
                            status='parked' and stamp=? and attempt=0""",(sid,src['stamp'])).rowcount
         ids = _submit(batch,sid,src['stamp'],count,rows,'AI/'+primary[0])
         _check_coverage(db,sid,coverage,gaps,publishing=False)
-        batch._event(db,sid,'core_selection',retained=len(checks),excluded=len(excluded),
-                     reasons=sorted({r['reason'] for r in excluded}))
+        omitted=result.get('omitted',{})
+        batch._event(db,sid,'core_selection',retained=len(checks)-len(omitted),excluded=len(excluded)+len(omitted),
+                     reasons=sorted({r['reason'] for r in excluded}|set(omitted.values())))
         return _finish(batch,db,src,primary,reviewer,ids,result,coverage,stop)
 
 
-def recheck_core(w,src,primary,reviewer,pages,route,stop=None,progress=None,workers=1,*,gap_review='balanced'):
+def _review_edits(ask,unresolved,contexts,window):
+    """Bound work by input size. Bad or unbound edits leave the original for independent audit."""
+    batch,used=[],0
+    def send(items):
+        if len(items)==1:
+            item=items[0]
+            try:
+                response=ask('reconsider',**{k:v for k,v in item.items() if k!='id'})
+                return {item['id']:response}
+            except ValueError:
+                return {}
+        try:
+            resp=ask('reconsider_batch',proposals=items)
+        except ValueError:
+            return {}
+        if resp.get('defer') or resp.get('needs_review') or not isinstance(resp.get('items'),list):
+            return {}
+        answers={}
+        allowed={item['id'] for item in items}
+        for entry in resp['items']:
+            if isinstance(entry,dict) and isinstance(entry.get('id'),str):
+                key=entry['id']
+                if key in allowed:answers[key]=entry if key not in answers else {}
+        return answers
+    result={}
+    for i,p in enumerate(unresolved,1):
+        ctx=contexts[p['bid']]
+        record=dict(id=f'p{i}',proposal=p['proposal'],reason=(p['note'] or '')[:300],**ctx)
+        cost=len(compact(record))
+        if batch and (used+cost>window or len(batch)>=32):
+            result.update(send(batch))
+            batch,used=[],0
+        batch.append(record)
+        used+=cost
+    if batch:result.update(send(batch))
+    return result
+
+
+def _gap_recheck(ask,gaps,contexts,route,pages,window):
+    """Collect all outstanding blocks for one pass, keeping each note local to its source."""
+    batch,used=[],0
+    overview=_overview(pages)[:1]
+    def send(group):
+        pending={}
+        replies=_request(group,route,ask,overview,'仅检查各块 issue 涉及的核心贡献。普通细节直接留空。',pending=pending)
+        for bid,ctx,claims,reason in replies:
+            yield bid,ctx,claims,reason,({'extraction_pending':pending[bid]} if bid in pending else {})
+    for i,(bid,note) in enumerate(sorted(gaps.items(),key=lambda kv:(contexts[kv[0]]['page'],contexts[kv[0]]['page_start'])),1):
+        ctx=dict(contexts[bid],issue=str(note)[:220])
+        cost=len(ctx['text'])+len(ctx['issue'])+64
+        if batch and used+cost>window:
+            yield from send(batch)
+            batch,used=[],0
+        batch.append((f'b{i}',bid,ctx))
+        used+=cost
+    if batch:yield from send(batch)
+
+
+def recheck_core(w,src,primary,reviewer,pages,route,stop=None,progress=None,workers=1,*,gap_review='core',window=24000):
     """Re-open only contested assertions and uncovered blocks, never re-extract reviewed material."""
     sid = src['sid']
     ask = cached_model(w,src,primary,reviewer,stop)
@@ -207,17 +271,27 @@ def recheck_core(w,src,primary,reviewer,pages,route,stop=None,progress=None,work
     total = len(unresolved)+len(src['gaps'])
     if progress:
         progress('recheck',0,total)
+    if src['rounds']>=1:
+        # A migrated item already used its one pass. Do not replay a previous model decision.
+        with w.tx() as db:
+            batch=_pin(w,db,src,True)
+            db.execute("update papers set status='review' where sid=?",(sid,))
+            for p in unresolved:
+                batch.review(p['pid'],'rejected','自动归档','已补查，证据不足，原文和历史保留。')
+            batch._event(db,sid,'core_unresolved_archived',gaps=src['gaps'],items=[r['pid'] for r in unresolved],rounds=src['rounds'])
+            out=_snapshot(batch,db,sid,'自动归档','保留已核证的知识和原文。',{},rounds=src['rounds'])
+            _check_stop(stop)
+            return dict(out,archived=total,reason='此前已补查，未获证实的内容只保留在原文和记录中。')
+    suggestions=_review_edits(ask,unresolved,contexts,window)
     for index, p in enumerate(unresolved,1):
         bid,old,pid = p['bid'],p['proposal'],p['pid']
         ctx = contexts[bid]
         proposal = old
         try:
-            reply = ask('reconsider',proposal=old,reason=p['note'],**ctx)
+            reply = suggestions.get(f'p{index}',{})
             if (reply.get('action')=='drop' and not reply.get('defer') and not reply.get('needs_review')
                     and isinstance(reply.get('reason'),str) and reply['reason'].strip()):
-                second = ask('confirm_drop',proposal=old,**ctx)
-                if not second.get('defer') and not second.get('needs_review') and second.get('verdict')=='drop' and isinstance(second.get('reason'),str) and second['reason'].strip():
-                    drops[pid] = second['reason'][:1500]
+                drops[pid] = reply['reason'][:1500]
             elif reply.get('action')=='revise' and not reply.get('defer') and not reply.get('needs_review'):
                 proposal = _revision(reply.get('proposal'),old,ctx['text'])
         except ValueError:
@@ -234,13 +308,8 @@ def recheck_core(w,src,primary,reviewer,pages,route,stop=None,progress=None,work
             checks.append((ctx,bid,proposal))
         if progress:
             progress('recheck',index,total)
-    for index,(bid,note) in enumerate(src['gaps'].items(),len(unresolved)+1):
-        ctx = contexts[bid]
-        try:
-            _,_,claims,reason = _request([('b1',bid,ctx)],route,ask,_overview(pages),str(note)[:220])[0]
-            issue = {}
-        except _Defer as exc:
-            claims,reason,issue = [],str(exc),dict(extraction_pending=str(exc))
+    for index,(bid,ctx,claims,reason,issue) in enumerate(
+            _gap_recheck(ask,src['gaps'],contexts,route,pages,window),len(unresolved)+1):
         row = new_rows[bid] = rows[bid] = dict(bid=bid,claims=claims)
         if not claims:
             row['reason'] = reason
@@ -250,17 +319,19 @@ def recheck_core(w,src,primary,reviewer,pages,route,stop=None,progress=None,work
             progress('recheck',index,total)
     # A gap retry is still subordinate to the article's existing contributions.
     additional = [c for c in checks if c[1] in new_rows]
-    if additional:
+    if additional and gap_review!='core':
         checks = [c for c in checks if c[1] not in new_rows]
-        select_core(new_rows,additional,coverage,pages,policy['title'],ask,progress,previous=previous)
+        select_core(new_rows,additional,coverage,pages,policy['title'],ask,progress,previous=previous,window=window)
         checks.extend(additional)
-    result = review_core(rows,checks,coverage,pages,ask,progress,workers=workers,repair=False,gap_policy='full')
+    result = review_core(rows,checks,coverage,pages,ask,progress,workers=workers,repair=False,window=window,previous=previous,
+                         gap_policy='core' if gap_review=='core' else 'full')
+    if progress:progress('commit',0,1)
     with w.tx() as db:
         _check_stop(stop)
         batch = _pin(w,db,src,True)
         db.execute("update papers set status='review' where sid=?",(sid,))
         for pid,reason in drops.items():
-            batch.review(pid,'rejected','复核/'+reviewer[0],reason)
+            batch.review(pid,'rejected','补查/'+primary[0],reason)
         for key,pid in ids.items():
             if pid in edits:
                 item = edits[pid]
@@ -272,7 +343,9 @@ def recheck_core(w,src,primary,reviewer,pages,route,stop=None,progress=None,work
                 db.execute("""insert into jobs(id,sid,stage,target,stamp,status,created)
                            values(?,?,'packet',?,?,'ready',?)""",(job,sid,compact([bid]),src['stamp'],batch.clock()))
                 ids.update(_submit(batch,sid,src['stamp'],1,{bid:row},'AI/'+primary[0]))
-        return _finish(batch,db,src,primary,reviewer,ids,result,coverage,stop,retry=True)
+        final=_finish(batch,db,src,primary,reviewer,ids,result,coverage,stop,retry=True)
+        final['archived']+=len(drops)
+        return final
 
 
 def approval_target(db,sid):
@@ -342,7 +415,7 @@ def resume_legacy(w,sid,stop):
         w.original(sid)
         actor='自动复核/核心知识'
         previous=p['work_rev']
-        stamp=code([previous,'core-v1.0.3'])
+        stamp=code([previous,'core-v1.0.4'])
         jobs=db.execute("select target from jobs where sid=? and stamp=? and stage='packet' order by rowid",(sid,previous)).fetchall()
         if not jobs:return False
         batch=_OneDocument(w,db)

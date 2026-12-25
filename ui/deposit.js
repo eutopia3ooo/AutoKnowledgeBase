@@ -106,7 +106,11 @@
       body:item.file
     });
     const data=await response.json();
-    if(!response.ok||data.ok!==true)throw Error(data.error||'未收到回执，请重试。');
+    if(!response.ok||data.ok!==true){
+      const error=Error('upload');
+      error.status=response.status;
+      throw error;
+    }
     return data;
   }
   form.onsubmit=async e=>{
@@ -127,7 +131,8 @@
           if(typed){note.value='';writing=null;}
           else batch=batch.filter(x=>x!==item);
         }catch(ex){
-          const detail=ex instanceof TypeError||ex instanceof SyntaxError?'未收到回执，请重试。':ex.message;
+          const detail=ex.status===413?'文件太大。':ex.status===403?'请刷新后重试。':
+            ex.status===400?'请检查文件后重试。':'提交未确认，请查看进度。';
           if(typed)error(detail);
           else item.error=detail;
         }

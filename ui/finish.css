@@ -386,3 +386,10 @@ button:disabled,.pdf-reader .pdf-button:disabled{box-shadow:none;background-colo
  #tools button:enabled:active,.pdf-reader .pdf-button:enabled:active,.paging .quiet:enabled:active{background:var(--tint);color:var(--brand)}
 }
 
+
+.task-options summary,.issue-list summary{cursor:pointer;font-size:12px;color:var(--muted);width:fit-content;line-height:2;list-style:none}
+.task-options summary{margin-inline-start:auto;padding:2px 6px}
+.task-options summary::after,.issue-list summary::after{content:"⌄";display:inline-block;margin-inline-start:7px}
+.task-options[open] summary::after,.issue-list[open] summary::after{transform:rotate(180deg)}
+#issues .issue-list summary{color:var(--rust);font-size:13px}
+#issues .issue-list ul{font-size:12px;color:var(--muted);margin:6px 0 10px}

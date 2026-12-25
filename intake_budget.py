@@ -49,7 +49,7 @@ def excerpts(text):
     return [text[:width],text[pos:pos+width],text[-width:]]
 
 
-def gap_batches(blocks, *, balanced):
+def gap_batches(blocks, *, balanced, budget=11200):
     """Group only compatible requests. Explicitly record which second reads saw excerpts."""
     payload, cost = [], 0
     for record in blocks:
@@ -62,7 +62,7 @@ def gap_batches(blocks, *, balanced):
             entry.pop('reason',None)
             entry.pop('title',None)
         length=len(compact(entry))
-        if payload and (cost+length>11200 or len(payload)>=12):
+        if payload and (cost+length>budget or len(payload)>=max(12,min(48,budget//900))):
             yield payload
             payload,cost=[],0
         payload.append(entry)

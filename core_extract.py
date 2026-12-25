@@ -25,7 +25,9 @@ EXTRACT_INSTRUCTIONS = (
     '引文在块内重复时，另给 start（块内从 0 开始的字符位置）。'
     '也可用 lines:[首行号,末行号] 代替 quote，按该块换行从 1 起编号，含首尾。'
     '有不同留空理由可另给 empty:[{"block":"b2","reason":"本块留空依据"}]。'
-    '仅个别块无法判断时，在对应 empty 条目中加 "defer":true 并写明疑点，继续处理其他块。'
+    '常规步骤、资料性细节和重复内容直接留空，不因格式、措辞或缺少单独价值要求重读。'
+    '只有可能漏掉核心贡献或改变主结论的条件时，在对应 empty 条目中加 "defer":true 并写明疑点。'
+    '若 blocks 带 issue，按各块的疑点独立补查。不同块可能不连续，不能拼接取证。'
     '整组无新增核心知识时返回空 claims 和具体 reason。无法判断时可返回 {"defer":true,"reason":"疑点"}。'
 )
 
@@ -218,6 +220,8 @@ def _request(batch, route, ask, overview, correction='', *, pending=None, retain
                    topics=route['topics'], before=first['before'], after=batch[-1][2]['after'],
                    blocks=[dict(id=k, page=ctx['page'], text=ctx['text']) for k, _, ctx in batch],
                    overview=overview)
+    for block,(_,_,ctx) in zip(payload['blocks'],batch):
+        if ctx.get('issue'):block['issue']=ctx['issue']
     if len(batch) == 1:
         payload['text'] = first['text']
     if correction:
@@ -256,7 +260,11 @@ def _request(batch, route, ask, overview, correction='', *, pending=None, retain
             return [hold(bid, ctx, exc, [*retained, *partial.get(bid, ())]) for _, bid, ctx in batch]
         valid = {row[0]: row for row in getattr(exc, 'valid', ())}
         remaining = [item for item in batch if item[1] not in valid]
-        if partial or len(remaining) == 1:
+        if pending is not None and len(remaining)>1 and partial:
+            # A partially invalid multi-block reply must not trigger one extra CLI launch per block.
+            fixed=[hold(bid,ctx,deferred.get(bid,'核对核心引文及原文位置'),partial.get(bid,()))
+                   for _,bid,ctx in remaining]
+        elif partial or len(remaining) == 1:
             fixed = []
             for item in remaining:
                 key, bid, ctx = item
@@ -274,8 +282,11 @@ def _request(batch, route, ask, overview, correction='', *, pending=None, retain
             fixed = _request(remaining, route, ask, overview, str(exc)[:220], pending=pending)
         else:
             cut = len(remaining) // 2
-            fixed = (_request(remaining[:cut], route, ask, overview, pending=pending)
-                     + _request(remaining[cut:], route, ask, overview, pending=pending))
+            # At most one split on the automatic path. A broken gateway cannot cause
+            # a binary tree of fresh CLI sessions. Keep unresolved blocks for the shared pass.
+            hint = '上一批返回不完整，按所列块提取核心信息。' if pending is not None else ''
+            fixed = (_request(remaining[:cut], route, ask, overview, hint, pending=pending)
+                     + _request(remaining[cut:], route, ask, overview, hint, pending=pending))
         valid.update((row[0], row) for row in fixed)
         return [valid[bid] for _, bid, _ in batch]
 

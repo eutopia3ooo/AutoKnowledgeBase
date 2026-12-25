@@ -65,7 +65,7 @@
       <a href="#readme"><i data-i="guide"></i>README</a>
     </nav>
     <div class="rail-end">
-      <div class="local"><span id="local-status">正在连接</span><span>v1.0.3</span></div>
+      <div class="local"><span id="local-status">正在连接</span><span>v1.0.4</span></div>
     </div>
   </aside>
   <button id="veil" aria-label="收起侧栏" hidden></button>
@@ -181,8 +181,8 @@
         </dl>
       </section>
       <section><h2>处理进度</h2>
-        <div><p>在「进度」查看处理阶段。核验通过的关联会自动进入图谱。自动入库时，有疑点的内容会重新排队复核，暂时失败会稍后重试。</p>
-        <p>有「直接批准入库」选项时，可提前批准能定位到原文的草稿。没有提供证据的段落仍会自动复查。</p>
+        <div><p>在「进度」查看处理阶段。核验通过的关联会自动进入图谱。核心疑点集中补查一次。仍缺证据就保留原文。原页识别和接口故障另行重试。</p>
+        <p>默认自动处理。需要提前入库时，可在「更多」中批准已定位原文的草稿。</p>
         <p>点可读的标题查看原文。知识点复核完成前，也能先读已发布的原文。</p></div>
       </section>
       <section><h2>检索与阅读</h2>
@@ -257,7 +257,7 @@
   <dialog id="approval" aria-labelledby="approval-title" aria-describedby="approval-paper approval-effect">
     <h2 id="approval-title">直接批准入库？</h2>
     <p id="approval-paper"></p>
-    <p id="approval-effect">确认后将直接批准当前能定位到原文的剩余草稿。能找到引文不代表结论正确。没有提供证据的原文段落仍会自动复查。</p>
+    <p id="approval-effect">确认后将直接批准当前能定位到原文的剩余草稿。能找到引文不代表结论正确。其他核心疑点会单独补查。</p>
     <div class="row">
       <button id="approval-cancel" class="quiet" type="button" autofocus>取消</button>
       <button id="approval-confirm" class="secondary" type="button">确认批准</button>
