@@ -114,7 +114,7 @@
   $('veil').onclick=$('hide-rail').onclick=()=>{rail(false);$('menu').focus();};
   compact.addEventListener('change',()=>{delete document.documentElement.dataset.railMotion;rail(false);});
   document.addEventListener('keydown',e=>{
-    if($('dialog').open)return;
+    if($('dialog').open||$('approval').open)return;
     if(e.key==='Escape'&&!$('veil').hidden){$('hide-rail').click();return;}
     if(e.key==='/'&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.target.matches('input,textarea,select')){
       e.preventDefault();rail(false);
@@ -159,6 +159,7 @@
   }
   async function load(fresh=true){
     const id=++seq,r=route(),old=view;
+    if($('approval').open)$('approval').close();
     clearTimeout(timer);$('toast').hidden=true;
     if(r.name==='reader'&&old!=='reader'){
       backTo=old&&headings[old]?'#'+old:'#library';savedY=scrollY;
@@ -250,16 +251,124 @@
     pages.replaceChildren(buttonPage('上一页',offset?Math.max(0,offset-20):null,'left'),
       small('第 '+(Math.floor(offset/20)+1)+' / '+Math.max(1,Math.ceil(data.total/20))+' 页'),buttonPage('下一页',data.next_offset));
   }
-  function activity(){
+  const taskStage={
+    queued:'排队中', classify:'自动分类', extract:'提炼核心知识', select:'全篇筛选', review:'自动复核知识点',
+    gaps:'检查遗漏', repair:'自动修复', commit:'正在提交', quality:'原文自动复核',
+    recheck:'再次自动复核', retry:'正在重试', deferred:'已回队 · 自动复核', error:'处理异常', done:'已完成'
+  };
+  const retrying=t=>t.state==='retry'||t.stage==='retry';
+  const requeued=t=>['pending','deferred'].includes(t.state)||t.stage==='deferred';
+  function taskLabel(t){
+    if(retrying(t))return t.state==='running'?taskStage.retry:'稍后自动重试';
+    if(requeued(t))return t.stage==='quality'?'原文已回队复核':taskStage.deferred;
+    if(t.stage==='quality'||t.stage==='recheck')return taskStage[t.stage];
+    if(t.state==='waiting')return '排队中';
+    return taskStage[t.stage]||'处理中';
+  }
+  const approval=$('approval');
+  let approving=false;
+  $('approval-cancel').onclick=()=>approval.close();
+  function approvalControl(t,title,badges){
+    const button=action('直接批准入库',()=>{
+      if(approving||approval.open)return;
+      $('approval-paper').textContent=title;
+      $('approval-confirm').onclick=()=>approveCore(t,button);
+      approval.showModal();
+    },'quiet task-approve');
+    button.setAttribute('aria-haspopup','dialog');
+    button.setAttribute('aria-label','直接批准入库 · '+title);
+    return el('div','task-side',badges,button);
+  }
+  async function approveCore(t,button){
+    if(approving||!approval.open||view!=='status'||t.canApprove!==true)return;
+    approving=true;
+    approval.close();
+    button.disabled=true;button.textContent='正在批准…';
+    let notice;
+    try{
+      const {token}=await get('deposit');
+      if(!token)throw Error('未取得写入凭证，请刷新后再试。');
+      const response=await fetch('/api/approve-core',{
+        method:'POST',mode:'same-origin',redirect:'error',cache:'no-store',referrerPolicy:'same-origin',
+        headers:{'Content-Type':'application/json','X-AKB-Token':token},
+        body:JSON.stringify({sid:t.sid,revision:t.revision})
+      });
+      const data=await response.json();
+      if(!response.ok||data?.ok!==true||!Number.isInteger(data.approved)){
+        throw Error(data?.error||'未收到批准回执，请核对最新进度。');
+      }
+      notice='已批准 '+fmt(data.approved)+' 条知识点。未提供证据的段落会继续自动复查。';
+    }catch(e){
+      notice=e instanceof TypeError||e instanceof SyntaxError?'未收到批准回执，请核对最新进度。':message(e);
+    }finally{
+      if(view==='status')await load(true);
+      approving=false;
+      toast(notice);
+    }
+  }
+  function taskRow(t,doc){
+    // A readable receipt grants access to the published original only.
+    const title=String(t.title||(doc&&nameOf(doc))||'未命名资料');
+    const open=t.readable===true&&(!doc||readable(doc));
+    const stage=taskLabel(t),running=t.state==='running',check=retrying(t)||requeued(t)||t.stage==='error';
+    const info=[],badges=el('small','task-stage',stage);
+    if(open)info.push('原文可读');
+    if(t.approved>0)info.push('已通过 '+fmt(t.approved)+' 条');
+    if(t.pending>0)info.push('待复核 '+fmt(t.pending)+' 条');
+    if(t.repaired>0)info.push('已修复 '+fmt(t.repaired)+' 条');
+    if(retrying(t)&&t.attempts>0)info.push('已尝试 '+fmt(t.attempts)+' 次');
+    if(Number.isFinite(t.elapsed)&&t.elapsed>=1&&t.state!=='waiting'){
+      const m=Math.floor(t.elapsed/60),s=Math.floor(t.elapsed%60);
+      info.push(m?fmt(m)+'分'+(s?s+'秒':''):s+'秒');
+    }
+    const details=el('div','details',open?link(readURL({sid:t.sid}),title,'text-link'):el('span','',title));
+    const side=t.canApprove===true&&t.revision!=null?approvalControl(t,title,badges):badges;
+    const row=el('article','file-line task-row',details,side);
+    if(running)row.classList.add('running');
+    else if(check)row.classList.add('attention');
+    if(running&&Number.isFinite(t.total)&&t.total>0&&Number.isFinite(t.done)&&t.done>=0&&t.done<=t.total){
+      const track=el('progress','task-meter');
+      track.max=t.total;track.value=t.done;
+      track.setAttribute('aria-label',title+' · '+stage);
+      badges.append(el('span','task-count',fmt(t.done)+' / '+fmt(t.total)));
+      row.append(track);
+    }
+    if(info.length)details.append(el('small','task-info',info.map(x=>el('span','',x))));
+    // Legacy receipts can still carry a generic manual-review instruction.
+    const note=String(t.note||'').trim();
+    if(note&&(check||t.stage==='quality'||t.stage==='recheck')&&!/人工|agent\s*核对|^已有草稿，待核对[。.]?$/i.test(note)){
+      row.append(el('p','task-note',note));
+    }
+    return row;
+  }
+  function paperTasks(){
+    const order=['running','retry','pending','deferred','waiting'];
+    const recent=new Map((home.recent||[]).map(d=>[d.sid,d]));
+    const tasks=new Map();
+    const entries=home.automation?.tasks;
+    for(const t of Array.isArray(entries)?entries:[]){
+      if(!t?.sid||!order.includes(t.state)||tasks.has(t.sid))continue;
+      const doc=recent.get(t.sid);
+      if(doc&&(['withdrawn','superseded'].includes(doc.status)||(readable(doc)&&t.readable!==true)))continue;
+      tasks.set(t.sid,t);
+    }
+    const sorted=[...tasks.values()].sort((a,b)=>order.indexOf(a.state)-order.indexOf(b.state));
+    $('paper-tasks').hidden=!sorted.length;
+    const summary=$('tasks-summary'),label=sorted.length?fmt(sorted.length)+' 篇':'';
+    if(summary.textContent!==label)summary.textContent=label;
+    $('task-list').replaceChildren(...sorted.map(t=>taskRow(t,recent.get(t.sid))));
+    return tasks;
+  }
+  function activity(hasTasks){
     const a=home.automation,m=home.maintenance,note=$('maintenance-info'),requests=$('link-requests');
     const items=[];
-    if(a?.enabled){
-      const label=a.error?'模型处理暂缓':!a.running?'已配置模型':a.busy?'模型正在处理':a.retry?'模型等待重试':a.waiting?'等待模型处理':'自动入库已启用';
+    if(a?.enabled&&(!hasTasks||a.error||!a.running)){
+      const label=a.error?'模型处理暂缓':!a.running?'已配置模型':a.busy?'模型正在处理':a.retry?'稍后自动重试':a.waiting?'等待模型处理':'自动入库已启用';
       items.push(label);
       if(a.retry)items.push(fmt(a.retry)+' 篇待重试');
     }
     if(m?.enabled){
-      items.push(!m.ok?'维护需核对':m.running?'正在维护':m.lastRun?'上次维护 '+date(m.lastRun):'每 '+fmt(m.hours)+' 小时维护');
+      items.push(!m.ok?'维护异常':m.running?'正在维护':m.lastRun?'上次维护 '+date(m.lastRun):'每 '+fmt(m.hours)+' 小时维护');
     }
     note.hidden=!items.length;
     note.textContent=items.join('　·　');
@@ -267,7 +376,7 @@
     requests.hidden=!list.length;
     if(!list.length){requests.replaceChildren();return;}
     const n=m.requests.count;
-    const title=el('h2','','新关联建议',el('small','',n>list.length?'最近 '+fmt(list.length)+' 条 · 共 '+fmt(n)+' 条':fmt(n)+' 条待核对'));
+    const title=el('h2','','历史关联线索',el('small','',n>list.length?'最近 '+fmt(list.length)+' 条 · 共 '+fmt(n)+' 条':fmt(n)+' 条'));
     requests.replaceChildren(title,...list.map(item=>{
       const row=el('article','proposal',el('p','',item.reason));
       if(item.review)row.append(small('模型复核 · '+item.review));
@@ -281,14 +390,15 @@
     }));
   }
   function status(){
-    activity();
-    const c=home.counts;
-    $('watch').textContent=home.watching?'正在监听本机目录 · 每 '+home.interval+' 秒检查一次':'';
-    $('counts').replaceChildren(...[[c.received,'已接收'],[c.published,'已发布'],[c.pending,'待处理'],[c.drafts,'草稿待审'],[c.issues,'异常']].map(([v,k])=>el('span','',el('strong','',fmt(v)),k)));
+    const tasks=paperTasks(),c=home.counts;
+    activity(tasks.size>0);
+    $('counts').replaceChildren(...[[c.received,'已接收'],[c.published,'已发布'],[c.pending,'待处理'],[c.drafts,home.automation?.enabled?'复核队列':'草稿待审'],[c.issues,'异常']].map(([v,k])=>el('span','',el('strong','',fmt(v)),k)));
     const issues=home.issues||[];
     $('issues').hidden=!issues.length;
     $('issues').replaceChildren(el('h2','','异常'),el('ul','',issues.map(x=>el('li','',el('strong','',x.name),'　'+x.error))));
-    $('recent').replaceChildren(...(home.recent.length?home.recent.map(d=>
+    const recent=(home.recent||[]).filter(d=>!tasks.has(d.sid));
+    $('recent-section').hidden=tasks.size>0&&!recent.length;
+    $('recent').replaceChildren(...(recent.length?recent.map(d=>
       el('div','file-line',el('div','details',readable(d)?link(readURL(d),nameOf(d),'text-link'):el('span','',nameOf(d)),
         small([d.category,d.main_only?'仅主库':'普通收录',date(d.updated)].filter(Boolean).join(' · '))),
         small(statusText[d.status]||d.status))):[el('p','hint','暂无收件记录。')]));
@@ -298,19 +408,28 @@
       el('div','details',el('p','',x.preview||x.name),x.main_only&&small('仅主库'),x.reason&&small(x.reason)),
       small(statusText[x.state]||x.state))));
   }
-  // Refresh only the read-only progress view when it stays in the foreground.
+  // Leave the displayed revision in place while an approval is being confirmed.
   let polling=false;
   async function refreshStatus(){
-    if(view!=='status'||document.hidden||polling||!window.getSelection().isCollapsed)return;
+    if(view!=='status'||document.hidden||polling||approving||approval.open||!window.getSelection().isCollapsed)return;
+    // Rebuilding task and recent rows must not discard keyboard focus.
+    if(document.activeElement?.matches('#status :is(a,button):focus-visible'))return;
     const id=seq;
     polling=true;
     try{
       const latest=await get('home');
-      if(id===seq){bindHome(latest);status();warn();}
+      if(id===seq&&!approving&&!approval.open){bindHome(latest);status();warn();}
     }catch(e){if(id===seq){local('服务未连接',false);warn(message(e));}}
     finally{polling=false;}
   }
-  setInterval(refreshStatus,12000);
+  // Read frequently during inference, then return to the regular idle interval.
+  let idleTicks=0;
+  setInterval(()=>{
+    if(view!=='status'||document.hidden)return;
+    if(!home?.automation?.busy&&++idleTicks<3)return;
+    idleTicks=0;
+    refreshStatus();
+  },4000);
   document.addEventListener('visibilitychange',refreshStatus);
 
   const CHUNK=30000;

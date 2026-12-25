@@ -49,7 +49,7 @@ def paper_record(viewer,sid,offset,limit,add):
         for g in meta['gaps']['items']:
             g['reference']=bind(viewer._block(db,g['bid'])['reference'])
         drafts=list(db.execute("""select * from points where sid=? and state not in ('replaced','rejected','retired')
-                          order by pid""",(sid,)))
+                          and (? !='published' or state='accepted') order by pid""",(sid,stage)))
         claims=part(drafts,offset,limit)
         cards=[]
         for p in claims['items']:

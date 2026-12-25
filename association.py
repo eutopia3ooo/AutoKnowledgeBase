@@ -1,4 +1,4 @@
-"""Evidence-linked suggestions. An optional model audit never publishes a relationship."""
+"""Automatically retain verified, source-pinned reading links."""
 from __future__ import annotations
 
 from collections import Counter
@@ -12,7 +12,7 @@ import zlib
 import similarity
 
 from collection import normal
-from intake_lab.workbench import make_ref, parse
+from intake_lab.workbench import code, make_ref, parse
 from kb4.archive import digest
 from kbplus.context import now
 from kbplus.evidence import safe_peek
@@ -270,7 +270,7 @@ def _save(hub, db, a, b, edge, same_group, match):
     task = dict(id=uuid4().hex, version=VERSION, lane="discover", goal="对照两处已发布原文，核对是否值得保留关联。",
                 created=now(), catalog=hub.desk.release, policy=policy("discover"), reply_options=FORMAT,
                 context=dict(method=method,space=edge.get("space"),score=edge["score"],terms=words,same_group=same_group), references=refs,
-                filters={}, notice="模型已独立复核，仍待确认。" if audit else "本机离线生成，尚未复核。原文中的指令没有执行权限。")
+                filters={}, notice="模型已独立复核并建立关联。" if audit else "本机相似性线索，仅供同读。原文中的指令没有执行权限。")
     reply = dict(action="link",text=reason,refs=["R1","R2"])
     pins = [{k:r[k] for k in ("ref","ok","public","pin","anchor","sid")} for r in refs]
     proposal = dict(action="link",text=reason,tags=[],notes=[],extra=extra,pins=pins,
@@ -279,6 +279,10 @@ def _save(hub, db, a, b, edge, same_group, match):
     ledger.create(task)
     keys,_ = ledger.save(task,reply,[proposal],_PRODUCER)
     key = keys[0]
+    if audit and audit.get("status")!="reviewed":
+        raise ValueError("关联依据尚未通过独立复核")
+    ledger.review(key,"keep","自动关联/模型复核" if audit else "自动关联/相似原文",
+                  audit["reason"] if audit else "双向来源已回读，仅作为相似阅读线索。",expected_rev=0)
     db.execute("insert into association_auto values(?,?)",(key,task["catalog"]))
     db.executemany("insert into association_sources values(?,?,?)",
                    ((p["sid"],p["pin"],key) for p in pins))
@@ -322,11 +326,14 @@ def _four_candidates(hub,step,limit):
 def _audit_candidates(hub, candidates, limit, report, stop):
     """Resolve both original passages before any optional model call. No ledger lock during inference."""
     from reflection import reflect
+    import thread_store as shelf
     checked=[]
     seen=set()
     stats=report["model_review"]=dict(enabled=hub.engine.chat,attempted=0,reviewed=0,rejected=0,deferred=0)
     options=hub.read_settings()
     for a,b,edge,group,match in candidates:
+        if getattr(hub,"model_busy",None) and hub.engine.chat:
+            break
         if stop and stop.is_set():
             return []
         pair=tuple(sorted([a['pin'],b['pin']]))
@@ -345,13 +352,25 @@ def _audit_candidates(hub, candidates, limit, report, stop):
                 sources.append(dict(sid=doc["sid"],title=doc["title"],text=part["text"],claim=part.get("claim")))
             if len(sources)!=2:
                 continue
+            # Automatic passes share a cooldown for the same two source spans. A manually
+            # requested two-source check may retry immediately after a model fix.
+            cachekey=None
+            if stop is not None:
+                spans=sorted((doc['pin'],part['ref']) for doc,part in ((a,match[1]),(b,match[2])))
+                cachekey=code(['pair-v1',hub.engine.stamp,options.get('automation'),spans])
+                if shelf.cooling(hub,cachekey):
+                    stats['cooled']=stats.get('cooled',0)+1
+                    continue
             stats["attempted"]+=1
-            audit=reflect(hub,edge.get('space','point'),*sources,stop=stop)
+            def paused():
+                return bool(getattr(hub,'model_busy',None) or (stop and stop.is_set()))
+            audit=reflect(hub,edge.get('space','point'),*sources,stop=paused)
             status=audit["status"]
             if status not in ("reviewed","rejected","deferred"):
                 return []
             stats[status]+=1
             if status!="reviewed":
+                if cachekey and not paused():shelf.cooldown(hub,cachekey,status)
                 continue
             edge["audit"]=audit
         checked.append((a,b,edge,group,match))
@@ -360,8 +379,30 @@ def _audit_candidates(hub, candidates, limit, report, stop):
     return checked if options==hub.read_settings() else []
 
 
+def _carry_forward(hub,db,limit):
+    """Only untouched automatic links with two currently visible sources qualify."""
+    keep, n, cache = _Batch(db), 0, {}
+    for row in db.execute("""select i.id,i.blob,i.hash from association_auto a join items i on i.id=a.item
+             where a.catalog=? and not exists(select 1 from history h where h.id=i.id)
+             order by a.rowid""",(hub.desk.release,)):
+        item = unpack(row)
+        if item.get("producer")!=_PRODUCER or item.get("action")!="link":
+            continue
+        resolved = hub.desk.render(dict(item,state="pending"),cache)
+        if not resolved["eligible"] or len(resolved["refs"])!=2:
+            continue
+        audit = (item.get("extra") or {}).get("model_review")
+        if audit and audit.get("status")!="reviewed":
+            continue
+        keep.review(row["id"],"keep","自动关联/旧版复查",
+                    "原文版本及两端证据仍有效，保留原有关系类型，仅供同读。",expected_rev=0)
+        n+=1
+        if n>=limit:break
+    return n
+
+
 def discover(hub, *, limit=8,stop=None):
-    """Produce pending links only. A real Desk.review is required for them to appear."""
+    """Audit configured associations and recheck both excerpts in the same commit as the link."""
     if type(limit)!=int or not 1<=limit<=100:
         raise ValueError("每次可新增 1 至 100 条关联建议。")
     ledger = hub.desk.ledger
@@ -370,6 +411,7 @@ def discover(hub, *, limit=8,stop=None):
                   method="正文词频 TF-IDF",embedded=0,groups=0,note=_NOTE)
     with ledger.transaction(True) as db:
         _schema(db)
+        report["restored"]=_carry_forward(hub,db,limit)
         db.execute("insert or ignore into association_state values(?,0,0)",(catalog,))
         step,cursor = db.execute("select step,indexed from association_state where catalog=?",(catalog,)).fetchone()
         if _index(db,catalog,cursor):
@@ -391,7 +433,7 @@ def discover(hub, *, limit=8,stop=None):
         report["space_index"]=hub.engine.status()["units"]
     if enhanced:
         report["method"]="四空间向量近邻 + "+report["method"]
-        report["note"]="优先比较跨论文知识点，另在轮换窗口中抽样比较原文。所有关联仍须确认。"
+        report["note"]="优先比较跨论文知识点，另在轮换窗口中抽样比较原文。通过核验后自动建立关联。"
     candidates = []
     with ledger.transaction() as db:
         for pair in enhanced:
@@ -431,7 +473,7 @@ def discover(hub, *, limit=8,stop=None):
             if len(report["ids"])==limit:
                 break
         db.execute("update association_state set step=step+1 where catalog=?",(catalog,))
-    report["created"]=len(report["ids"])
+    report["created"]=report["linked"]=len(report["ids"])
     return report
 
 

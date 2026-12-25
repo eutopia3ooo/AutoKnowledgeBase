@@ -10,7 +10,7 @@ from inbox import Inbox
 from collection import Catalog
 from kbplus.service import Desk
 
-VERSION='1.0.2'
+VERSION='1.0.3'
 from enhancements import DEFAULT,validate as validate_enhancements
 CONFIG='运行选项.json'
 def capabilities():
@@ -38,11 +38,11 @@ class Hub:
         if not self.path.exists():
             try:
                 with self.path.open('x',encoding='utf8') as f:
-                    json.dump(dict(id=secrets.token_hex(16),version=VERSION,autoArchive=True,autoDraft=True,interval=5,
+                    json.dump(dict(id=secrets.token_hex(16),version=VERSION,autoArchive=True,autoDraft=False,interval=5,
                                    maintenance=False,maintenanceHours=24,automation=None,enhancements=DEFAULT),f,indent=2)
             except FileExistsError:pass
         self.settings=self.read_settings()
-        if get(self.path).get("version")=="1.0.1":
+        if get(self.path).get("version") in ("1.0.1","1.0.2"):
             # A previously enrolled chat endpoint was authorized only for new arrivals.
             save(self.path,self.settings)
         self.w=Workbench(inside('入库工作台'))
@@ -65,6 +65,10 @@ class Hub:
         # Old instances keep the operator's chosen intake settings and legacy behavior.
         if cfg.get('version')=='1.0.1':
             cfg.update(version=VERSION,enhancements=dict(DEFAULT,review_links="off"))
+        if cfg.get('version')=='1.0.2':
+            cfg['version']=VERSION
+        cfg.setdefault('modelWorkers',0)
+        cfg.setdefault('gapReview','balanced')
         cfg.setdefault('enhancements',dict(DEFAULT))
         cfg.setdefault('automation',None)
         cfg.setdefault('maintenance',False)
@@ -78,6 +82,10 @@ class Hub:
         if type(cfg['interval'])!=int or not 2<=cfg['interval']<=3600:raise ValueError('扫描间隔应在 2 至 3600 秒。')
         if type(cfg['maintenanceHours'])!=int or not 1<=cfg['maintenanceHours']<=720:
             raise ValueError('维护周期应在 1 至 720 小时。')
+        if cfg['gapReview'] not in ('balanced','full'):
+            raise ValueError('留空复核可选 balanced 或 full。')
+        if type(cfg['modelWorkers'])!=int or cfg['modelWorkers'] not in (0,1,2):
+            raise ValueError('模型并发可选 0 自动、1 串行或 2 并行。')
         validate_enhancements(cfg['enhancements'])
         if cfg['automation'] is not None:
             from model_service import validate
@@ -86,7 +94,7 @@ class Hub:
         with self.lock:
             v=self.read_settings()
             for k,val in values.items():
-                if k not in ('autoArchive','autoDraft','automation','maintenance','maintenanceHours','enhancements'):raise ValueError('无法识别该选项。')
+                if k not in ('autoArchive','autoDraft','automation','maintenance','maintenanceHours','enhancements','modelWorkers','gapReview'):raise ValueError('无法识别该选项。')
                 v[k]=val
             self.validate_settings(v)
             save(self.path,v);self.settings=v

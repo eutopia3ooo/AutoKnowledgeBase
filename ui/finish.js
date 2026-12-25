@@ -10,19 +10,14 @@
   function offline() {
     document.documentElement.dataset.signal='failed';
     get('compact-label').textContent='离线';
-    get('watch').textContent='工作台暂时离线';
-    get('heartbeat').textContent='上次读取的进度可能已过期';
     get('availability').hidden=true;
   }
   function home(h) {
     const active=h.watching && !h.scanError, c=h.counts;
     document.documentElement.dataset.signal=h.scanError?'failed':active?'live':'off';
-    if(!h.watching&&!h.scanError)get('watch').textContent='';
     const label=h.scanError?'监听异常':active?'监听中':'监听已停';
     get('local-status').textContent=get('compact-label').textContent=label;
-    get('heartbeat').textContent=h.lastScan?'上次扫描  '+new Date(h.lastScan*1000).toLocaleTimeString('zh-CN',{hour12:false}):
-        active?'正在进行首次扫描':'资料仍可正常检索与阅读';
-    get('volume').textContent=bytes(c.bytes)+'  ·  原件';
+    get('volume').textContent='原件 '+bytes(c.bytes||0);
     get('availability').hidden=!c.received;
     get('ratio').textContent=c.published.toLocaleString('zh-CN')+' / '+c.received.toLocaleString('zh-CN')+' 篇可读';
     get('fraction').style.width=(c.received?Math.min(100,c.published/c.received*100):0)+'%';

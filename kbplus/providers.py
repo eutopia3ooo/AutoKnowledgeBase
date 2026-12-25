@@ -1,6 +1,8 @@
 """Optional adapters. This module never discovers a backend or sends anything on import."""
 from __future__ import annotations
-import json,http.client
+import json,http.client,threading
+
+_connections=threading.local()
 from .context import MAX,check_size
 from .level import questions,guidance
 from kb4.archive import compact
@@ -11,11 +13,17 @@ def local_chat(model,port,messages,timeout=300):
         raise ValueError('请明确提供本机端口及模型名称。')
     body=compact(dict(model=model,messages=messages,stream=False)).encode('utf-8')
     if len(body)>MAX:raise ValueError('请分次取材料。')
-    conn=http.client.HTTPConnection('127.0.0.1',port,timeout=timeout)
+    # Reuse transport only. No model messages, cookies or generation state are shared.
+    key=(port,timeout)
+    conn=getattr(_connections,'conn',None)
+    if conn is None or getattr(_connections,'key',None)!=key:
+        if conn is not None:conn.close()
+        conn=http.client.HTTPConnection('127.0.0.1',port,timeout=timeout)
+    _connections.conn=None
     try:
         conn.request('POST','/v1/chat/completions',body=body,headers={'Content-Type':'application/json; charset=utf-8'})
         resp=conn.getresponse()
-        if resp.status!=200:raise ValueError('本地服务未完成请求，HTTP '+str(resp.status))
+        if resp.status!=200:raise RuntimeError('本地服务未完成请求，HTTP '+str(resp.status))
         data=resp.read(MAX+1)
         if len(data)>MAX:raise ValueError('本次返回超过 8 MiB，请拆分任务。')
         answer=json.loads(data)['choices'][0]
@@ -23,8 +31,12 @@ def local_chat(model,port,messages,timeout=300):
             raise ValueError("回复被模型服务截断，未作为完整提案保存。请换小批次或加长服务输出。")
         text=answer['message']['content']
         if not isinstance(text,str) or not text.strip():raise ValueError('没有取得非空文本。')
+        if not resp.will_close:
+            _connections.conn=conn
+            _connections.key=key
         return text
-    finally:conn.close()
+    finally:
+        if _connections.conn is None:conn.close()
 
 def prompt(task,assessment=None):
     hint=guidance(task['lane'],assessment)

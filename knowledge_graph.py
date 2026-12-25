@@ -9,6 +9,8 @@ from collection import normal
 from intake_lab.workbench import parse, make_ref, stamp_id
 
 DOCUMENTS, POINTS = 36, 72
+THREADS = 8
+_STEP_KINDS = {'fact', 'synthesis', 'analogy', 'hypothesis'}
 # Graph coordinates always refer to the published page, never an old extraction.
 _POINT = """from points x join blocks b on b.bid=x.bid and b.sid=x.sid
     join active_pages a on a.sid=b.sid and a.n=b.n and a.channel=b.channel and a.revision=b.revision
@@ -65,6 +67,42 @@ def _shared(points):
 def _address(ref):
     parts=parse_qs(urlsplit(ref).query)
     return tuple(parts.get(k,[''])[0] for k in ('page','revision','channel','start','end'))
+
+
+def _threads(hub, db, primary, sid):
+    """Collapse each public thread to one node. Its evidence can span graph pages."""
+    if not primary:
+        return
+    from thread_store import visible_threads
+    pins = dict(primary)
+    for thread in visible_threads(hub, limit=24, sid=sid or None):
+        # The ledger and the library are separate. Reject a whole stale chain,
+        # including an off-screen branch, instead of implying weaker evidence.
+        sources = {s['id']:s for s in thread['sources']}
+        used = {key for step in thread['steps'] for key in step['ids']}
+        if (not used <= sources.keys() or not all(step['ids'] and step['kind'] in _STEP_KINDS
+                                                  for step in thread['steps'])):
+            continue
+        refs = [s for key,s in sources.items() if key in used]
+        papers = {s['sid'] for s in refs}
+        if len(papers)<3 or papers.isdisjoint(primary):
+            continue
+        for source in refs:
+            ident = source['sid']
+            if ident not in pins:
+                row = db.execute("""select u.id from publications u join papers p using(sid)
+                                    where p.sid=? and u.visible=1 and p.status='published'""",(ident,)).fetchone()
+                pins[ident] = row[0] if row else None
+            if not pins[ident] or source['pin'] != pins[ident]:
+                break
+        else:
+            # Never expose model prompts, audit comments, internal state or draft data.
+            evidence = [dict(id=s['id'],sid=s['sid'],title=s['title'],page=s['page'],reference=s['ref'],
+                             quote=s['quote'][:440],clipped=len(s['quote'])>440) for s in refs]
+            steps = [dict(kind=step['kind'],text=step['text'],ids=list(dict.fromkeys(step['ids'])))
+                     for step in thread['steps']]
+            yield dict(id='r'+thread['id'],kind='thread',label=thread['title'],summary=thread['summary'],
+                       steps=steps,sources=evidence,questions=list(thread['questions']))
 
 
 def view(hub,q='',offset=0,sid=''):
@@ -159,6 +197,14 @@ def view(hub,q='',offset=0,sid=''):
                 by_ref[ident,_address(ref)]=p['id']
                 edge(p['id'],d['id'],'source','原文出处')
                 d['shown']+=1
+        # This is a projection of the current page, never a new search or a model call.
+        for count,thread in enumerate(_threads(hub,db,primary,sid),1):
+            nodes.append(thread)
+            sources = dict.fromkeys(s['sid'] for s in thread['sources'])
+            for ident in sources:
+                if ident in docs:
+                    edge(thread['id'],docs[ident]['id'],'thread','研究脉络')
+            if count>=THREADS:break
 
     for refs in kept:
         ends=[]

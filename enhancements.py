@@ -83,7 +83,7 @@ def offer(settings):
     choices=[
         ("hybrid","混合检索",hybrid,"词法加语义，需本地 BGE-M3 或获准的嵌入接口。会编码已发布资料及查询。"),
         ("four_spaces","四空间关联",four,"建立知识点、机制、功能、结构近邻，增加后台计算和索引占用。"),
-        ("review_links","模型联想与复核",review,"需四空间和已授权聊天模型。会把已发布原文片段（含历史资料）交给该模型，可能产生费用。"),
+        ("review_links","模型联想与复核",review,"需四空间和已授权聊天模型。会把已发布原文片段（含历史资料）交给模型进行双篇联想和多篇脉络复核，可能产生费用。"),
         ("pdf_cache","PDF 坐标缓存",True,"只在本机按需存储，最多 64 MiB。关闭后仍可定位。")]
     names="、".join(title for k,title,enabled,note in choices if enabled)
     backend=plan.get("recommended","off")

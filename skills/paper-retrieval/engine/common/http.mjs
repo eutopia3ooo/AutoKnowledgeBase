@@ -1,7 +1,7 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 
-const DEFAULT_UA='auto-knowledge-base/1.0.2';
+const DEFAULT_UA='auto-knowledge-base/1.0.3';
 const MAX_REDIRECTS=5;
 
 function isPrivateIp(ip) {

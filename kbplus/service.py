@@ -188,4 +188,4 @@ class Desk:
                 option['example']['source']=catalog[0]['sid'][:12]
             elif option['id']=='search' and catalog:
                 option['example']['query']=catalog[0]['title'][:55]
-        return dict(sources=[dict(sid=d['sid'],title=d['title']) for d in catalog],version="1.0.2",policy=options,tasks=tasks,items=rows,**self.views(rows))
+        return dict(sources=[dict(sid=d['sid'],title=d['title']) for d in catalog],version="1.0.3",policy=options,tasks=tasks,items=rows,**self.views(rows))

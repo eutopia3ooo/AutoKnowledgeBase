@@ -36,6 +36,9 @@ def _retry_io(action):
             time.sleep(delay)
     return action()
 SCHEMA="""
+CREATE TABLE IF NOT EXISTS core_cache(
+ sid TEXT NOT NULL,k TEXT NOT NULL,reply TEXT NOT NULL,PRIMARY KEY(sid,k)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS papers(
  sid TEXT PRIMARY KEY,name TEXT NOT NULL,size INTEGER NOT NULL,status TEXT NOT NULL,
  identity TEXT,policy TEXT,controls TEXT NOT NULL,prior TEXT,work_rev TEXT,rev INTEGER NOT NULL DEFAULT 1,
@@ -579,7 +582,7 @@ class Workbench:
             claims=[]
             if set(entry)-{'bid','claims','reason'}:raise ValueError('不允许提交审核状态、关系或额外字段')
             items=entry.get('claims',[])
-            if not isinstance(items,list) or len(items)>50:raise ValueError('每块至多 50 条')
+            if not isinstance(items,list):raise ValueError('草稿应为列表')
             if not items:nonempty(entry.get('reason'),'无可提取内容的依据',1200)
             decision=(ticket['id'],b['bid'],'draft' if items else 'no_claim',str(entry.get('reason',''))[:1200])
             for x in items:
@@ -974,6 +977,13 @@ class Workbench:
                 raise ValueError('整篇归档标识与审核记录不符')
             if db.execute("select 1 from jobs where sid=? and status not in ('done','superseded')",(sid,)).fetchone():
                 raise ValueError('整篇归档仍有待处理任务')
+        elif 'core_stage' in m:
+            unresolved=db.execute("select 1 from points where sid=? and state in ('needs_edit','pending')",(sid,)).fetchone()
+            tasks=db.execute("select status from jobs where sid=? and status not in ('done','superseded')",(sid,)).fetchall()
+            if (m['mode']!='full' or m['metadata']['main_only'] or m['core_stage'] not in ('original','pending','complete')
+                    or (m['core_stage']=='original' and (accepted or unresolved or not tasks or any(t[0]!='parked' for t in tasks)))
+                    or (m['core_stage']!='original' and (tasks or bool(unresolved or m['gaps_pending'])!=(m['core_stage']=='pending')))):
+                raise ValueError('核心知识阶段与审核记录不一致')
         elif not accepted:raise ValueError('缺少应有的复核记录')
         for n,ch,rev in pages:self._read_page(db,sid,n,ch,rev)
         for x in accepted:self._proof(db,x)

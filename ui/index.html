@@ -65,7 +65,7 @@
       <a href="#readme"><i data-i="guide"></i>README</a>
     </nav>
     <div class="rail-end">
-      <div class="local"><span id="local-status">正在连接</span><span>v1.0.2</span></div>
+      <div class="local"><span id="local-status">正在连接</span><span>v1.0.3</span></div>
     </div>
   </aside>
   <button id="veil" aria-label="收起侧栏" hidden></button>
@@ -175,14 +175,15 @@
       </section>
       <section><h2>上传资料</h2>
         <dl>
-          <dt>输入</dt><dd>提交原文。接入模型后自动分类、提炼、复核和发布。</dd>
+          <dt>输入</dt><dd>提交原文。接入模型后自动分类、提炼核心知识点并复核。</dd>
           <dt>预输入</dt><dd>用题名或链接找原文，也可交给 AI 核对文件。</dd>
           <dt>仅主库</dt><dd>两种方式都可勾选。只存整篇，能搜全文。</dd>
         </dl>
       </section>
       <section><h2>处理进度</h2>
-        <div><p>在「进度」查看收件、待核对的资料和新关联建议。</p>
-        <p>点已发布的标题就能阅读。待领取的任务可交给 AI 助手。</p></div>
+        <div><p>在「进度」查看处理阶段。核验通过的关联会自动进入图谱。自动入库时，有疑点的内容会重新排队复核，暂时失败会稍后重试。</p>
+        <p>有「直接批准入库」选项时，可提前批准能定位到原文的草稿。没有提供证据的段落仍会自动复查。</p>
+        <p>点可读的标题查看原文。知识点复核完成前，也能先读已发布的原文。</p></div>
       </section>
       <section><h2>检索与阅读</h2>
         <div><p>在「资料库」搜标题、正文或知识点。按 <kbd>/</kbd> 查找，按 <kbd>Esc</kbd> 清除高亮。</p>
@@ -190,32 +191,25 @@
       </section>
       <section><h2>知识图谱</h2>
         <div><p>点知识点看关系，选「定位原文」查出处。虚线表示共同用词。</p>
+        <p>点「研究脉络」展开步骤与资料，查看各项依据。类比与假设仅供探索。</p>
         <p>拖动节点或画布，用滚轮或双指缩放。「还原」恢复初始视图。</p></div>
       </section>
       <footer class="colophon" aria-hidden="true"><span>eutopia3ooo</span></footer>
     </section>
     <section id="status" hidden>
-      <div class="watch-strip">
-        <svg class="radio" width="38" height="38" viewBox="0 0 40 40" aria-hidden="true">
-          <g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round">
-            <circle cx="20" cy="20" r="17" opacity=".18"/>
-            <path class="online-wave" d="M5 20h8l4-9 5 18 4-9h9"/>
-            <path class="paused-wave" d="M17 15v10m6-10v10" stroke-width="2.75"/>
-            <path class="fail-wave" d="M20 12v10m0 5v.2" stroke-width="2.75"/>
-          </g>
-        </svg>
-        <div><p id="watch"></p><div id="heartbeat" class="hint"></div></div>
-        <div id="volume"></div>
-      </div>
       <div id="availability" hidden>
         <div class="rule-fill"><i id="fraction"></i></div>
-        <span id="ratio"></span>
+        <span id="ratio"></span><span id="volume"></span>
       </div>
       <div id="counts"></div>
-        <p id="maintenance-info" class="hint" hidden></p>
+      <p id="maintenance-info" class="hint" hidden></p>
       <section id="issues" hidden></section>
-        <section id="link-requests" class="lined" hidden></section>
-      <section class="lined"><h2>最近收件</h2><div id="recent"></div></section>
+      <section id="paper-tasks" class="lined" aria-labelledby="tasks-heading" hidden>
+        <h2 id="tasks-heading">入库进度<small id="tasks-summary" role="status"></small></h2>
+        <div id="task-list"></div>
+      </section>
+      <section id="link-requests" class="lined" hidden></section>
+      <section id="recent-section" class="lined"><h2>最近收件</h2><div id="recent"></div></section>
       <section id="queue" class="lined" hidden></section>
     </section>
     <article id="reader" hidden>
@@ -259,6 +253,15 @@
   <dialog id="dialog" aria-labelledby="dialog-title">
     <div class="row end"><h2 id="dialog-title">请手动复制</h2><button id="close" class="square" aria-label="关闭"><i data-i="close"></i></button></div>
     <textarea id="manual" rows="5" readonly aria-label="复制内容"></textarea>
+  </dialog>
+  <dialog id="approval" aria-labelledby="approval-title" aria-describedby="approval-paper approval-effect">
+    <h2 id="approval-title">直接批准入库？</h2>
+    <p id="approval-paper"></p>
+    <p id="approval-effect">确认后将直接批准当前能定位到原文的剩余草稿。能找到引文不代表结论正确。没有提供证据的原文段落仍会自动复查。</p>
+    <div class="row">
+      <button id="approval-cancel" class="quiet" type="button" autofocus>取消</button>
+      <button id="approval-confirm" class="secondary" type="button">确认批准</button>
+    </div>
   </dialog>
   <div id="toast" role="status" hidden></div>
 </body>

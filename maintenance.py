@@ -132,6 +132,8 @@ def _inspect(hub, cursor, stop):
 def _perform(hub, limit, *, expected=None, stop=None):
     # Separate SQLite gate is also released on process failure. The latest
     # maintenance stamp is rechecked inside the gate against competing workers.
+    if getattr(hub,'model_busy',None):
+        return False
     hub.engine.refresh()
     if hub.engine.four and stop is not None and not hub.engine.complete():
         return False
@@ -149,8 +151,8 @@ def _perform(hub, limit, *, expected=None, stop=None):
             return False
         report["discovery"] = dict(created=0,scanned=0)
         if not report["warnings"] and stamp and stamp!=hashlib.sha256().hexdigest():
-            from association import discover
-            report["discovery"] = discover(hub,limit=limit,stop=stop)
+            from thread_service import maintenance_pass
+            report["discovery"] = maintenance_pass(hub,limit,stop)
         if stop and stop.is_set():
             return False
         if not report["discovery"].get('ok',True):
@@ -207,6 +209,16 @@ def worker(hub,stop):
         wait=5
         try:
             cfg=hub.read_settings()
+            if cfg["maintenance"] and cfg.get("automation"):
+                # Debounce the successive original / accepted / rechecked publications of one receipt.
+                from model_service import _db
+                if hub.model_busy:continue
+                with _db(hub) as journal:
+                    if (journal is not None and journal.execute("select 1 from sqlite_master where name='dispatch'").fetchone()
+                            and journal.execute("""select 1 from dispatch where seq>? and
+                                state in ('running','waiting','retry','pending') and due<=? limit 1""",
+                                (cfg['automation']['after'],time.time()+60)).fetchone()):
+                        continue
             if not cfg["maintenance"]:
                 change_due=hub.maintenance_due=None
                 sequence=None

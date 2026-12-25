@@ -1,4 +1,4 @@
-"""Local reader with one same-origin submission endpoint. No HTTP management controls."""
+"""Local reader. Only same-origin deposits and explicitly versioned approvals can write."""
 from __future__ import annotations
 from contextlib import closing
 from urllib.parse import urlsplit, parse_qs, quote
@@ -63,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Referrer-Policy','no-referrer')
         self.send_header('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'")
         if filename:self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(filename,safe=''))
-        if code==405:self.send_header('Allow','GET, HEAD, POST' if self.path=='/api/deposit' else 'GET, HEAD')
+        if code==405:self.send_header('Allow','GET, HEAD, POST' if self.path in ('/api/deposit','/api/approve-core') else 'GET, HEAD')
         self.end_headers()
         if self.command!='HEAD':self.wfile.write(data)
     def send_json(self,obj,code=200):
@@ -80,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
     do_PUT=do_PATCH=do_DELETE=do_OPTIONS=do_TRACE=readonly
     def do_POST(self):
         self.close_connection=True
-        if self.path!='/api/deposit':return self.readonly()
+        if self.path not in ('/api/deposit','/api/approve-core'):return self.readonly()
         try:self.receive_file()
         except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):pass
         except (ValueError,IndexError) as e:self.send_json(dict(error=str(e)[:200]),400)
@@ -98,6 +98,22 @@ class Handler(BaseHTTPRequestHandler):
         sizes=h.get_all('Content-Length',[])
         if ('Transfer-Encoding' in h or len(sizes)!=1 or not re.fullmatch(r'[1-9][0-9]{0,11}',sizes[0])):
             return self.send_json(dict(error='文件为空或长度不明确。'),400)
+        if self.path=='/api/approve-core':
+            from core_flow import approve_core
+            size=int(sizes[0])
+            if (h.get_all('Content-Type')!=['application/json'] or 'Content-Encoding' in h or size>512):
+                return self.send_json(dict(ok=False,error='批准请求格式无效。'),400)
+            self.connection.settimeout(8)
+            raw=self.rfile.read(size)
+            if len(raw)!=size:raise ValueError('请求未传完。')
+            try:
+                obj=json.loads(raw.decode('utf8'))
+                if (not isinstance(obj,dict) or set(obj)!={'sid','revision'} or
+                        not all(isinstance(v,str) and re.fullmatch('[0-9a-f]{64}',v) for v in obj.values())):
+                    raise ValueError('缺少有效的资料版本。')
+                return self.send_json(approve_core(s.hub,**obj))
+            except (KeyError,ValueError) as e:
+                return self.send_json(dict(ok=False,error=str(e)[:200]),409)
         if h.get_all('Content-Type')!=['application/octet-stream'] or 'Content-Encoding' in h:
             return self.send_json(dict(error='请直接选择原文件。'),415)
         size=int(sizes[0])

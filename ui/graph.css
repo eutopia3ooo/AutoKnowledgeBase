@@ -5,7 +5,7 @@ main.mapping h1::after{content:"Graph"}
 main.mapping #busy{position:fixed;left:50%;bottom:18px;pointer-events:none;z-index:4}
 #graph{
  --g-doc:#52656d;--g-point:#a34b40;--g-topic:#54806e;--g-link:#916e42;
- --field:#fbfaf7;--sheet:clamp(260px,30%,352px);
+ --field:#fbfaf7;--sheet:clamp(260px,30%,352px);--g-thread:#716084;
  min-height:0;flex:1;display:flex;flex-direction:column;container:graph / inline-size;
 }
 .map-tools,.map-scale,#map-search,.map-notes,#map-key,.map-head,#map-pages,#map-key span,#map-kind{
@@ -34,18 +34,25 @@ main.mapping #busy{position:fixed;left:50%;bottom:18px;pointer-events:none;z-ind
 #map-lines .topic{stroke:#a4b7a9}
 #map-lines .words{stroke:#b88b71;stroke-dasharray:4 5}
 #map-lines .kept{stroke:var(--g-link);stroke-width:1.8}
+#map-lines .thread{stroke:#bdb0c9;stroke-width:1.5}
+#map-lines .evidence{stroke:#b3a8bc;stroke-width:1.45}
 #map-lines .lit{stroke:var(--accent);stroke-width:1.85}
 #map-lines .dim{opacity:.18}
 #graph [data-kind=document]{--node:var(--g-doc)}
 #graph [data-kind=point]{--node:var(--g-point)}
 #graph [data-kind=topic]{--node:var(--g-topic)}
 #graph [data-kind=link]{--node:var(--g-link)}
+#graph [data-kind=thread],#graph [data-kind=synthesis]{--node:var(--g-thread)}
+#graph [data-kind=fact]{--node:#41735f}
+#graph [data-kind=analogy]{--node:#916427}
+#graph [data-kind=hypothesis]{--node:var(--brand)}
+.map-node[data-kind=thread] .aura{stroke-opacity:.48;stroke-width:1.4}
 .map-node{cursor:grab;outline:none}
 .map-node .target{fill:transparent}
 .map-node .dot{fill:var(--node);stroke:var(--field);stroke-width:1.6}
 .map-node .aura{fill:var(--node);fill-opacity:.075;stroke:var(--node);stroke-opacity:0;stroke-width:1}
 .map-node text{font:500 13px/1.45 var(--sans);fill:var(--body);stroke:var(--field);stroke-linejoin:round;stroke-width:4px;paint-order:stroke;cursor:pointer;text-anchor:middle}
-.map-node[data-kind=topic] text{font:600 15px var(--serif);letter-spacing:.04em;fill:var(--node)}
+.map-node:is([data-kind=topic],[data-kind=thread]) text{font:600 15px var(--serif);letter-spacing:.04em;fill:var(--node)}
 .map-node.dim{opacity:.28}
 .map-node.dim text{opacity:.55}
 .map-node.is-active text,.map-node:focus-visible text,.map-node:hover text{fill:var(--node);font-weight:600}
@@ -82,6 +89,26 @@ main.mapping #busy{position:fixed;left:50%;bottom:18px;pointer-events:none;z-ind
 .map-related button:hover{background:var(--key-face)}
 .map-related [data-kind]{display:flex;align-items:center;gap:7px;color:var(--node);font-size:12px;margin-bottom:3px}
 .map-related p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+#graph.thread-open{--sheet:clamp(292px,35%,392px)}
+.thread-open #map-content{overflow-wrap:anywhere;scrollbar-gutter:stable}
+.thread-open .thread-summary,.thread-step p,.thread-question{font:14px/1.8 var(--sans)}
+.thread-open .thread-summary{padding:3px 0 15px;color:var(--body)}
+.thread-step{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 7px;width:100%;
+ padding:13px 3px;border-top:1px solid var(--rule);text-align:left}
+.thread-step:hover,.thread-step:focus-visible{background:var(--key-face)}
+.thread-step span,.thread-step small,.thread-divider,.thread-source a,.thread-back{font:500 12px/1.6 var(--sans)}
+.thread-step span{color:var(--node);font-weight:600;font-variant-numeric:tabular-nums}
+.thread-step small,.thread-divider{color:var(--muted)}
+.thread-step p{grid-column:1/-1}
+.thread-divider{padding:13px 0 4px;margin-top:4px;border-top:1px solid var(--line)}
+.thread-question{padding:4px 0 5px 13px;border-left:2px solid var(--line);margin:6px 0}
+.thread-back,.thread-source a{display:inline-flex;align-items:center;color:var(--brand);min-height:32px}
+.thread-back{font-size:13px}
+.thread-source{padding:10px 1px 12px}
+.thread-source+.thread-source{border-top:1px solid var(--rule)}
+.thread-source h4{font:500 14px/1.55 var(--serif);color:var(--ink);margin:0 0 9px}
+.thread-source blockquote{padding-left:11px;border-left:2px solid var(--line);font:14px/1.7 var(--serif)}
+.thread-source a:hover,.thread-back:hover{text-decoration:underline;text-underline-offset:3px}
 @container graph (max-width:745px){
  #map-help{display:none}
  #map-detail{inset:auto 9px 9px;width:auto;max-height:44%;padding:9px 14px 13px}
@@ -90,7 +117,11 @@ main.mapping #busy{position:fixed;left:50%;bottom:18px;pointer-events:none;z-ind
  .map-notes{padding-top:12px}
  #map-key{gap:6px 12px}
  .map-node text{font-size:12px}
- .map-node[data-kind=topic] text{font-size:14px}
+ .map-node:is([data-kind=topic],[data-kind=thread]) text{font-size:14px}
+ .thread-open #map-detail{height:50%;max-height:50%}
+ .thread-step{padding-block:11px}
+ .thread-open .thread-summary,.thread-step p,.thread-question{font-size:13px}
+ .thread-source a,.thread-back{min-height:37px}
 }
 @container graph (max-width:445px){
  #map-search{padding:0 8px;gap:5px;height:36px;border-radius:8px;background:var(--key-face);border-color:transparent}
@@ -105,6 +136,7 @@ main.mapping #busy{position:fixed;left:50%;bottom:18px;pointer-events:none;z-ind
  #map-content .map-source{font-size:13px;border-radius:7px}
  #map-key{gap:6px 9px;font-size:11.5px}
  #map-key span{gap:4px}
+ #map-key span{white-space:nowrap}
 }
 @media(max-width:810px){main.mapping:not(.reading){padding:20px 0 16px}main.mapping:not(.reading) header{margin-bottom:18px}}
 @media(min-width:1001px){main.mapping:not(.reading){width:calc(100% - clamp(72px,10vw,192px))}}

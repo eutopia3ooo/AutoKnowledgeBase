@@ -5,7 +5,10 @@
     sheet=$('map-detail'),content=$('map-content'),input=$('map-query');
   const svgNS='http://www.w3.org/2000/svg';
   const reduced=matchMedia('(prefers-reduced-motion:reduce)');
-  const names={document:'资料',point:'知识点',topic:'共同主题',link:'保留关联'};
+  const names={document:'资料',point:'知识点',topic:'共同主题',link:'保留关联',thread:'研究脉络',
+    fact:'原文事实',synthesis:'综合归纳',analogy:'跨域类比',hypothesis:'研究假设'};
+  const stages=['fact','synthesis','analogy','hypothesis'];
+  const helpText=$('map-help').textContent;
   const clamp=(n,lo,hi)=>Math.max(lo,Math.min(hi,n));
   const element=(tag,cls,label)=>{
     const node=document.createElement(tag);
@@ -22,7 +25,7 @@
     const b=element('button','quiet',label);b.type='button';b.onclick=fn;return b;
   }
   let on=false,request,delay,urlOf,data,scope='',offset=0,signature='';
-  let nodes=[],edges=[],index=new Map(),selected=null,hover=null,view,overview;
+  let nodes=[],edges=[],index=new Map(),selected=null,hover=null,view,overview,branch=null;
   let frame=0,redraw=0,resizeFrame=0,metric=0,priorQuery='',priorOffset=0,activeQuery='';
   const pointers=new Map();
   let viewport='';
@@ -35,7 +38,7 @@
   }
   const bounds=(full=false)=>{
     let w=canvas.clientWidth,h=canvas.clientHeight;
-    if(selected&&!full){
+    if((selected||branch)&&!full){
       if(narrow())h-=sheet.offsetHeight+12;
       else w-=sheet.offsetWidth+18;
     }
@@ -51,6 +54,25 @@
   // Deterministic spring layout. Only a bounded page is laid out, then the simulation stops.
   function arrange(){
     if(!nodes.length)return;
+    if(branch){
+      // Keep the argument in reading order. Put each source near the middle
+      // of the steps using it, leaving both outer margins for text.
+      const {w,h}=bounds(),steps=nodes.slice(0,branch.steps),papers=nodes.slice(branch.steps);
+      const indent=group=>Math.max(...group.map(n=>n.lw))+25;
+      const left=Math.min(w*.38,Math.max(w*.21,indent(steps)));
+      const right=w-Math.min(w*.47,Math.max(w*.26,indent(papers)));
+      const column=(group,x)=>{
+        const dy=Math.min(113,(h-52)/Math.max(1,group.length-1));
+        group.forEach((n,i)=>{
+          n.x=x;n.y=h/2+dy*(i-(group.length-1)/2);
+          n.radius=Math.min(n.baseRadius,Math.max(4,dy*.27));
+          n.el.firstChild.setAttribute('r',clamp(dy*.47,7,19));
+        });
+      };
+      for(const n of papers)n.order=n.edges.reduce((sum,e)=>sum+Number(e.a.number),0)/n.edges.length;
+      column(steps,left);column(papers.sort((a,b)=>a.order-b.order),right);
+      return;
+    }
     const width=canvas.clientWidth,height=canvas.clientHeight;
     const ratio=clamp(width/Math.max(1,height),.53,2.4);
     const unit=164,scale=Math.sqrt(Math.max(4,nodes.length))*unit;
@@ -84,7 +106,7 @@
     }
   }
   function fit(full=false){
-    if(!nodes.length)return {x:0,y:0,k:1};
+    if(!nodes.length||branch)return {x:0,y:0,k:1};
     const {w,h}=bounds(full);
     const xs=nodes.map(n=>n.x),ys=nodes.map(n=>n.y);
     const l=Math.min(...xs),r=Math.max(...xs),t=Math.min(...ys),b=Math.max(...ys);
@@ -117,8 +139,9 @@
   }
   const measure=document.createElement('canvas').getContext('2d');
   function prepareLabel(n){
-    const isTopic=n.kind==='topic',small=narrow();
-    const limit=small?116:185;
+    const isTopic=n.kind==='topic'||n.kind==='thread',small=narrow();
+    const limit=branch?clamp(bounds().w*.42-25,86,185):small?116:185;
+    const dense=branch&&!n.step&&(bounds().h-52)<42*(nodes.length-branch.steps-1);
     const pixels=(small?12:13)+(isTopic?2:0);
     measure.font=(isTopic?'600 ':'500 ')+pixels+'px "Segoe UI","Microsoft YaHei UI",sans-serif';
     const pieces=shorten(n).match(/[a-zA-Z0-9_’.'’-]+|\s+|./gu)||[];
@@ -126,7 +149,7 @@
     for(const part of pieces){
       if(!row&&!part.trim())continue;
       if(measure.measureText(row+part).width>limit){
-        if(row&&lines.length===0){lines.push(row.trim());row='';}
+        if(row&&lines.length===0&&!dense){lines.push(row.trim());row='';}
         else {
           while(row.length&&measure.measureText(row+'…').width>limit)row=Array.from(row).slice(0,-1).join('');
           row=row.trimEnd()+'…';break;
@@ -151,7 +174,7 @@
   }
   function paint(){
     if(!view||!on||!nodes.length)return;
-    const w=canvas.clientWidth,h=canvas.clientHeight;
+    const {w,h}=bounds(!branch);
     if(!w||!h)return;
     const {x,y,k}=view;
     const focus=hover||selected;
@@ -168,7 +191,7 @@
       // Hover changes ink only. Reordering labels under the cursor can trigger
       // repeated pointerleave/pointerenter and make the entire branch flicker.
       const rank=n===selected?3500:selected&&n.edges.some(e=>e.a===selected||e.b===selected)?850:0;
-      n.weight=rank+(n.match?400:0)+n.edges.length*4+(n.kind==='point'?3:0);
+      n.weight=rank+(n.match?400:0)+n.edges.length*4+(n.kind==='thread'||n.step?120:n.kind==='point'?3:0);
       n.off=off;
       if(!off)taken.push([n.sx-n.r-3,n.sy-n.r-3,n.sx+n.r+3,n.sy+n.r+3]);
     }
@@ -185,7 +208,9 @@
       let spot=null,alternative=null;
       if(!n.off){
         const cx=clamp(sx,lw/2+4,w-lw/2-4),gap=r+8,cy=sy-lh/2;
-        for(const [u,v] of [[cx,sy+gap],[cx,sy-gap-lh],[sx+gap+lw/2,cy],[sx-gap-lw/2,cy]]){
+        const positions=[[cx,sy+gap],[cx,sy-gap-lh],[sx+gap+lw/2,cy],[sx-gap-lw/2,cy]];
+        if(branch)positions.unshift([sx+(n.step?-1:1)*(gap+lw/2),cy]);
+        for(const [u,v] of positions){
           const l=u-lw/2,b=v+lh;
           if(l<1||l+lw>w-1||v<1||b>h-1)continue;
           if(taken.some(([x0,y0,x1,y1])=>l<x1+1&&l+lw>x0-1&&v<y1+1&&b>y0-1))continue;
@@ -226,11 +251,29 @@
     const old=selected;
     if(old)old.el.setAttribute('aria-pressed','false');
     selected=hover=null;sheet.inert=true;sheet.hidden=true;
+    if(branch){
+      cancelAnimationFrame(frame);
+      const saved=branch.saved;branch=null;
+      nodes=saved.nodes;edges=saved.edges;index=saved.index;
+      $('map-nodes').replaceChildren(...nodes.map(n=>n.el));
+      $('map-lines').replaceChildren(...edges.map(e=>e.el));
+      root.classList.remove('thread-open');
+      showKey();
+      view=saved.view;overview=null;
+      if(viewport!==saved.viewport){
+        for(const n of nodes)prepareLabel(n);
+        arrange();view=fit();
+      }
+      paint();
+      return;
+    }
     if(restore&&old)moveTo(overview||fit());
     overview=null;
   }
   function select(n,key=false,animate=true){
     if(!n){dismiss();return;}
+    if(branch){inspectBranch(n,key);return;}
+    if(n.kind==='thread'){openBranch(n,key);return;}
     if(!selected)overview=view;
     selected=n;hover=null;
     for(const other of nodes)other.el.setAttribute('aria-pressed',String(other===n));
@@ -266,27 +309,99 @@
     if(key)$('map-close').focus({preventScroll:true});
     moveTo(central(n),animate);
   }
-  function mount(payload){
-    const stamp=JSON.stringify([scope,offset,input.value,payload.nodes,payload.edges]);
-    const same=signature===stamp,prior=same?selected?.id:null;
-    const prevView=same&&viewport===dimensions()?view:null,priorPositions=same?index:null,prevOverview=overview;
-    signature=stamp;data=payload;activeQuery=input.value;
-    dismiss(false);pointers.clear();canvas.classList.remove('dragging');drag=null;
+  // The detailed view is bipartite. Each step connects only to its cited papers,
+  // never to all other steps or to inferred causal relationships.
+  function openBranch(owner,key){
+    cancelAnimationFrame(frame);
+    const home=overview||view;
+    dismiss(false);
+    const byId=new Map(owner.sources.map(s=>[s.id,s])),papers=new Map(),steps=[],links=[];
+    for(const [i,step] of owner.steps.entries()){
+      const sources=step.ids.map(id=>byId.get(id));
+      const number=String(i+1).padStart(2,'0'),label=number+' · '+names[step.kind];
+      const node={id:'s'+i,kind:step.kind,step,label,number,sources};steps.push(node);
+      for(const s of sources){
+        const id='d'+s.sid;
+        if(!papers.has(id))papers.set(id,{id,kind:'document',sid:s.sid,label:s.title,sources:[]});
+        const paper=papers.get(id);
+        if(!paper.sources.includes(s))paper.sources.push(s);
+      }
+      for(const sid of new Set(sources.map(s=>s.sid)))links.push({a:node.id,b:'d'+sid,kind:'evidence'});
+    }
+    branch={owner,saved:{nodes,edges,index,view:home,viewport},scroll:0,steps:steps.length};
+    root.classList.add('thread-open');
+    sheet.inert=false;sheet.hidden=false;
+    drawNetwork({nodes:[...steps,...papers.values()],edges:links});
+    inspectBranch(null,key);
+    arrange();moveTo(fit(),false);
+    if(!reduced.matches)canvas.classList.add('arrive');
+  }
+  function threadStep(n){
+    const button=element('button','thread-step');button.type='button';
+    const tag=element('span','',n.label);tag.dataset.kind=n.kind;
+    const count=new Set(n.sources.map(s=>s.sid)).size;
+    button.append(tag,element('small','',count+' 篇 · 查看依据'),element('p','',n.step.text));
+    button.onclick=e=>inspectBranch(n,!e.detail);
+    return button;
+  }
+  function evidence(s,showTitle){
+    const item=element('div','thread-source');
+    if(showTitle)item.append(element('h4','',window.ReadingText.cleanTitle(s.title)||s.title));
+    item.append(element('blockquote','',s.quote+(s.clipped?'…':'')));
+    const link=element('a','', '定位原文 · 第 '+s.page+' 页');
+    link.href=urlOf(s);item.append(link);
+    return item;
+  }
+  function inspectBranch(n,key){
+    if(!selected&&n)branch.scroll=content.scrollTop;
+    selected=n;hover=null;
+    for(const other of nodes)other.el.setAttribute('aria-pressed',String(other===n));
+    const owner=branch.owner;
+    $('map-kind').dataset.kind=n?.kind||'thread';
+    $('map-kind').textContent=n?.step?n.label:n?'资料来源':'研究脉络';
+    content.replaceChildren();
+    if(n){
+      const back=action('‹  完整脉络',e=>inspectBranch(null,!e.detail));
+      back.className='thread-back';content.append(back);
+      content.append(element('h2','',n.step?n.step.text:n.label));
+      content.append(element('h3','thread-divider','原文依据 · '+n.sources.length+' 处'));
+      for(const s of n.sources)content.append(evidence(s,!!n.step));
+      if(!n.step){
+        content.append(element('h3','thread-divider','相关步骤'));
+        for(const e of n.edges)content.append(threadStep(e.a===n?e.b:e.a));
+      }
+    }else{
+      const docs=nodes.length-branch.steps;
+      content.append(element('h2','',owner.label),element('div','map-meta',docs+' 篇资料 · '+owner.sources.length+' 处依据'));
+      content.append(element('p','thread-summary',owner.summary));
+      for(const step of nodes)if(step.step)content.append(threadStep(step));
+      if(owner.questions.length){
+        content.append(element('h3','thread-divider','待探索的问题'));
+        for(const question of owner.questions)content.append(element('p','thread-question',question));
+      }
+    }
+    content.scrollTop=n?0:branch.scroll;
+    if(key)(n?content.firstChild:$('map-close')).focus({preventScroll:true});
+    const {w,h}=bounds();
+    if(n&&(n.sx<10||n.sx>w-10||n.sy<10||n.sy>h-10))moveTo(central(n));
+    else queuePaint();
+  }
+  function drawNetwork(payload,query=''){
     const layer=$('map-nodes'),lines=$('map-lines');
     layer.replaceChildren();lines.replaceChildren();
-    const query=normalize(input.value);
-    nodes=data.nodes.map(d=>({...d,label:readingTitle(d),edges:[],match:!!query&&normalize(d.label).includes(query)}));
+    nodes=payload.nodes.map(d=>({...d,label:readingTitle(d),edges:[],match:!!query&&normalize(d.label).includes(query)}));
     index=new Map(nodes.map(n=>[n.id,n]));
     edges=[];
-    for(const edge of data.edges){
+    for(const edge of payload.edges){
       const a=index.get(edge.a),b=index.get(edge.b);
       if(!a||!b)continue;
       const el=svg('line',{class:edge.kind});
-      el.style.setProperty('--accent',edge.kind==='topic'?'var(--g-topic)':edge.kind==='kept'?'var(--g-link)':'var(--g-point)');
+      el.style.setProperty('--accent',edge.kind==='topic'?'var(--g-topic)':edge.kind==='kept'?'var(--g-link)':
+        ['thread','evidence'].includes(edge.kind)?'var(--g-thread)':'var(--g-point)');
       const e={...edge,a,b,el};a.edges.push(e);b.edges.push(e);edges.push(e);lines.append(el);
     }
     for(const [i,n] of nodes.entries()){
-      n.radius=(n.kind==='document'?6.8:n.kind==='point'?8.6:10.4)+Math.min(5,Math.sqrt(n.edges.length)*1.35);
+      n.baseRadius=n.radius=(n.kind==='document'?6.8:n.kind==='point'?8.6:10.4)+Math.min(5,Math.sqrt(n.edges.length)*1.35);
       const g=svg('g',{class:'map-node','data-kind':n.kind,role:'button',tabindex:i?'-1':'0',
         'aria-label':names[n.kind]+'，'+n.label,'aria-pressed':'false'});
       n.el=g;n.dot=svg('circle',{class:'dot'});n.halo=svg('circle',{class:'aura'});
@@ -310,24 +425,41 @@
         if(next.off)moveTo(central(next));
       });
     }
+    showKey();
+  }
+  function showKey(){
+    const legend=$('map-key');legend.replaceChildren();
+    const kinds=branch?[...stages,'document']:['point','document','topic','link','thread'];
+    for(const kind of kinds){
+      const count=nodes.filter(n=>n.kind===kind).length;
+      if(!count)continue;
+      const entry=element('span','',names[kind]+' '+count);entry.dataset.kind=kind;legend.append(entry);
+    }
+    if(edges.some(e=>e.kind==='words'))legend.append(element('span','common','共同用词'));
+    $('map-pages').hidden=!!branch||(data.previous_offset===null&&data.next_offset===null);
+    $('map-help').hidden=!$('map-pages').hidden||!nodes.length;
+    $('map-help').textContent=branch?'点步骤或资料查看证据，按 Esc 收起':helpText;
+  }
+  function mount(payload){
+    const stamp=JSON.stringify([scope,offset,input.value,payload.nodes,payload.edges]);
+    const same=signature===stamp;
+    if(same&&branch){if(viewport!==dimensions())resize();return;}
+    if(branch)dismiss(false);
+    const prior=same?selected?.id:null;
+    const prevView=same&&viewport===dimensions()?view:null,priorPositions=same?index:null,prevOverview=overview;
+    signature=stamp;data=payload;activeQuery=input.value;
+    dismiss(false);pointers.clear();canvas.classList.remove('dragging');drag=null;
+    const query=normalize(input.value);
+    drawNetwork(data,query);
     const empty=$('map-blank');
     empty.hidden=!!nodes.length;
     if(!nodes.length){
       empty.replaceChildren(element('div','',query?'没有找到相关内容':'暂无可展示的资料'),
         element('p','',query?'试试题名、主题或知识点中的词语。':'资料发布后，知识点和原文会在这里相连。'));
     }
-    const legend=$('map-key');legend.replaceChildren();
-    for(const kind of ['point','document','topic','link']){
-      const count=nodes.filter(n=>n.kind===kind).length;
-      if(!count)continue;
-      const entry=element('span','',names[kind]+' '+count);entry.dataset.kind=kind;legend.append(entry);
-    }
-    if(edges.some(e=>e.kind==='words'))legend.append(element('span','common','共同用词'));
     for(const id of ['map-in','map-out'])$(id).disabled=!nodes.length;
     $('map-fit').disabled=!nodes.length&&!activeQuery&&!scope&&!offset;
     $('map-back').hidden=!scope;fitHint();
-    $('map-pages').hidden=data.previous_offset===null&&data.next_offset===null;
-    $('map-help').hidden=!$('map-pages').hidden||!nodes.length;
     $('map-prev').disabled=data.previous_offset===null;
     $('map-next').disabled=data.next_offset===null;
     $('map-page').textContent=(1+Math.floor(offset/data.step))+' / '+Math.max(1,Math.ceil(data.total/data.step));
@@ -380,10 +512,10 @@
   $('map-back').onclick=()=>{scope='';offset=priorOffset;input.value=priorQuery;priorQuery='';refresh();};
   $('map-prev').onclick=()=>{offset=data.previous_offset??0;refresh();};
   $('map-next').onclick=()=>{offset=data.next_offset??0;refresh();};
-  $('map-close').onclick=e=>{const old=selected;dismiss();if(!e.detail)old?.el.focus({preventScroll:true});};
+  $('map-close').onclick=e=>{const old=branch?.owner||selected;dismiss();if(!e.detail)old?.el.focus({preventScroll:true});};
   document.addEventListener('keydown',e=>{
     if(!on||e.key!=='Escape'||e.isComposing||!$('veil').hidden||$('dialog').open)return;
-    if(selected){e.preventDefault();$('map-close').click();}
+    if(selected||branch){e.preventDefault();$('map-close').click();}
     else if(input.value){e.preventDefault();$('map-clear').click();}
     else if(scope){e.preventDefault();$('map-back').click();}
   });
@@ -457,7 +589,8 @@
       viewport=dimensions();
       if(Math.abs(Math.log(metric/ratio))>.4){arrange();metric=ratio;}
       for(const n of nodes)prepareLabel(n);
-      if(selected){overview=fit(true);moveTo(central(selected),false);}
+      if(branch){arrange();moveTo(fit(),false);}
+      else if(selected){overview=fit(true);moveTo(central(selected),false);}
       else moveTo(fit(),false);
     });
   }

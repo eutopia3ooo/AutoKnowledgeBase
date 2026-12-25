@@ -36,7 +36,7 @@ _REVIEW = _COMMON + (
     "你是独立复核人。先从两段原文分别选取依据，再检验 proposal 对双方事实的归纳、"
     "适用条件、因果方向、反例及类比边界。可以保留有启发性的推测，但需明确是推测，"
     "不能暗示论文已证实它。不要仅因措辞或主题相近而同意。"
-    "适合交人审阅时返回 {\"verdict\":\"approve\",\"reason\":\"双方依据与边界\","
+    "证据可靠且适合建立阅读关联时返回 {\"verdict\":\"approve\",\"reason\":\"双方依据与边界\","
     "\"quotes\":[\"R1原话\",\"R2原话\"]}。不成立用 reject，材料不够用 defer，均说明 reason。"
 )
 
@@ -129,9 +129,9 @@ def _quotes(answer, sources):
 
 
 def reflect(hub, space, left, right, stop=None):
-    """Use already validated excerpts. The caller rechecks both sources before saving a pending link.
+    """Use already validated excerpts. The caller rechecks both sources before saving a link.
 
-    'reviewed' only qualifies a proposal for the pending queue. Every other status
+    'reviewed' qualifies a proposal for source revalidation. Every other status
     has empty text. No model can assign a reference, promotion state or task.
     """
     def result(status, reason, text="", **details):

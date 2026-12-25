@@ -92,7 +92,7 @@ class KnowledgeBaseTests(unittest.TestCase):
         self.assertEqual(self.kb("search", "青石码头", "--mode", "full")["total"], 0)
         self.assertTrue(self.kb("verify")["library"]["passed"])
 
-    def test_only_reviewed_relationships_are_kept(self):
+    def test_source_checked_similarity_links_are_automatic(self):
         self.kb("init")
         folder = self.root / "输入" / "仅主库"
         texts = {
@@ -102,15 +102,11 @@ class KnowledgeBaseTests(unittest.TestCase):
         for title, body in texts.items():
             (folder / (title + ".txt")).write_text(title + "\n\n" + body, encoding="utf-8")
         self.kb("scan")
-        requests = self.kb("maintain", "--run")["requests"]
-        self.assertEqual(requests["count"], 1, requests)
-        item = requests["items"][0]
-        self.assertEqual(len({r["sid"] for r in item["sources"]}), 2)
-        self.assertEqual(self.kept_edges(), [])
-        self.kb("assist", "review", item["id"], "keep", "--actor", "测试",
-                "--reason", "两条手记都提到青石码头与蓝色浮标", "--rev", "0")
-        self.assertEqual(self.kb("maintain")["requests"]["count"], 0)
+        maintenance = self.kb("maintain", "--run")
+        self.assertEqual(maintenance["requests"]["count"], 0)
+        self.assertEqual(maintenance["report"]["discovery"]["linked"], 1)
         self.assertEqual(len(self.kept_edges()), 1)
+        self.assertEqual(self.kb("maintain", "--run")["report"]["discovery"]["created"], 0)
 
 
 if __name__ == "__main__":

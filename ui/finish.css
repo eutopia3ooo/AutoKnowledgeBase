@@ -49,15 +49,7 @@ main:not(.reading){max-width:940px}
 .shelf-edge small{font:12px/1.5 var(--sans);color:var(--muted);white-space:nowrap}
 .folio{font:12px/1.3 var(--mono);letter-spacing:.06em;color:#657569}
 .folio[data-type="PDF"]{color:var(--rust)}
-.watch-strip{display:flex;gap:16px;align-items:center;border-top:1px solid var(--line);padding:25px 0 23px}
-.watch-strip .radio{color:var(--stone);flex:none}
-#watch{font-size:16px;line-height:1.55;letter-spacing:.02em;color:var(--ink);margin:0}
-#heartbeat{font-size:13px;margin-top:4px;font-variant-numeric:tabular-nums}
-#volume{margin-left:auto;white-space:nowrap;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
-.radio path{display:none}
-[data-signal="live"] .radio{color:var(--sage)}
-[data-signal="failed"] .radio{color:var(--rust)}
-[data-signal="live"] .online-wave,[data-signal="off"] .paused-wave,[data-signal="failed"] .fail-wave{display:block}
+#volume{padding-left:18px;border-left:1px solid var(--line)}
 #availability{display:flex;gap:18px;align-items:center;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 .rule-fill{height:3px;flex:1;background:var(--line);border-radius:5px;overflow:hidden}
 .rule-fill i{display:block;height:100%;background:var(--sage)}
@@ -68,7 +60,7 @@ main:not(.reading){max-width:940px}
 #counts span:nth-child(2) strong{color:#446555}
 #status h2{font:400 21px/1.5 var(--serif);letter-spacing:.04em}
 #maintenance-info{margin-block:18px 0;color:var(--muted);font-size:12px;line-height:1.75}
-#link-requests h2 small{margin-left:15px;font:400 12px/1.6 system-ui,sans-serif;color:var(--muted);letter-spacing:0}
+#paper-tasks h2 small,#link-requests h2 small{margin-left:15px;font:400 12px/1.6 system-ui,sans-serif;color:var(--muted);letter-spacing:0}
 #link-requests .proposal{padding:17px 0 13px;overflow-wrap:anywhere}
 #link-requests .proposal+.proposal{border-top:1px solid var(--rule)}
 .proposal p{font-size:13px;line-height:1.8;color:var(--muted);margin-bottom:7px}
@@ -76,6 +68,37 @@ main:not(.reading){max-width:940px}
 .proposal a.text-link:hover{color:var(--brand)}
 .proposal a small{margin-left:12px;color:var(--muted);white-space:nowrap;font:400 12px/1.65 system-ui,sans-serif}
 .lined,#issues:not(:empty){margin-top:32px;padding-top:24px}
+/* Per-paper status. Evidence and unpublished drafts stay outside the workbench. */
+#paper-tasks .task-row{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 20px;
+  font-variant-numeric:tabular-nums;align-items:baseline;
+}
+#status .file-line .details,#issues li{overflow-wrap:anywhere}
+#paper-tasks .task-stage{max-width:none;text-align:right;line-height:1.55}
+.task-stage .task-count{margin-left:12px;font:13px var(--mono);white-space:nowrap}
+.task-side{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+#paper-tasks .task-approve{font-size:12px;min-height:32px;color:var(--brand);padding:5px 11px}
+#approval{width:min(440px,91vw)}
+#approval h2{font:400 22px/1.6 var(--serif)}
+#approval p{font-size:14px;line-height:1.7;margin:10px 0;color:var(--muted)}
+#approval #approval-paper{font:16px/1.6 var(--serif);color:var(--ink);overflow-wrap:anywhere}
+#approval .row{margin-top:22px;justify-content:flex-end}
+#approval-confirm{margin:0;color:var(--white);background:var(--brand)}
+#approval-confirm:hover{background:var(--hover)}
+.task-row.running .task-stage{color:var(--sage)}
+.task-row.attention .task-stage{color:var(--rust)}
+#paper-tasks .task-info{display:flex;flex-wrap:wrap;column-gap:12px;line-height:1.75}
+#paper-tasks .task-info span{white-space:nowrap;font-variant-numeric:tabular-nums}
+#paper-tasks .details .text-link{display:inline-flex;align-items:baseline;max-width:100%}
+#paper-tasks .details .text-link::after{flex:none;align-self:center}
+.task-note{grid-column:1/-1;margin:0;font-size:13px;line-height:1.75;color:var(--muted);overflow-wrap:anywhere;white-space:pre-line}
+.task-meter{
+  display:block;grid-column:1/-1;appearance:none;border:0;border-radius:3px;overflow:hidden;
+  width:100%;height:3px;margin-top:5px;background:var(--rule);color:var(--sage);accent-color:var(--sage)
+}
+.task-meter::-webkit-progress-bar{background:var(--rule)}
+.task-meter::-webkit-progress-value{background:var(--sage)}
+.task-meter::-moz-progress-bar{background:var(--sage)}
 .file-line{gap:20px;padding-block:16px}
 .file-line .details a,.file-line .details>span{font:400 17px/1.6 var(--serif)}
 .file-line .details small{font-size:12px;margin-top:6px}
@@ -101,22 +124,21 @@ mark{background:#f2dfaf}
   #title{font-size:23px;line-height:1.42}
   #counts strong{font-size:24px}#counts span{border:0;padding:0;font-size:12px;gap:5px}
   #counts span:not(:first-child){align-items:center}#counts span:last-child{align-items:flex-end}
-  .watch-strip{padding:20px 0 17px;gap:12px;flex-wrap:wrap}
-  #watch{font-size:14px}#heartbeat{font-size:12px}
-  .radio{width:31px;height:31px}
-  #volume{font-size:12px;margin:0 0 0 43px;flex-basis:100%}
+  #volume{display:none}
+  #paper-tasks .task-row{grid-template-columns:1fr;gap:6px;padding-block:13px}
+  #paper-tasks .task-stage{display:flex;justify-content:space-between;text-align:left}
+  .task-side{flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  #paper-tasks .task-approve{min-height:38px}
+  #paper-tasks .task-note{font-size:12px}
+  #paper-tasks .task-meter{margin-top:1px}
   .file-line{gap:12px}.file-line .details a,.file-line .details>span{font-size:16px}
   .file-line>small{flex-shrink:0}
   #status h2{font-size:19px}.lined{margin-top:24px}
 }
 @media(prefers-reduced-motion:no-preference){
-  [data-signal="live"] .online-wave{stroke-dasharray:52;animation:pulse-read 4s ease-in-out infinite}
-  @keyframes pulse-read{0%{stroke-dashoffset:52;opacity:.42}34%,100%{stroke-dashoffset:0;opacity:1}}
   .rule-fill i{transition:width .48s ease}
 }
 
-/* Only Library has a compact status. Activity owns the live diagnostic. */
-:root:not([data-signal="live"]):not([data-signal="failed"]) .watch-strip{display:none}
 body:not(:has(#library:not([hidden]))) .local{justify-content:flex-end}
 #search:has(#reset:not([hidden])) #query::-webkit-search-cancel-button{display:none}
 #prose.prose{color:var(--ink)}
@@ -325,7 +347,7 @@ button:disabled,.pdf-reader .pdf-button:disabled{box-shadow:none;background-colo
  .pick-list.pick-up{transform-origin:20px bottom}
  .pick-list[hidden]{pointer-events:none;opacity:0;transform:scale(.985,.93);transition-duration:.115s,.145s,.145s}
  @starting-style{.pick-list:not([hidden]){opacity:0;transform:scale(.985,.93)}}
- #dialog[open]{animation:dialog-in .2s var(--ease-out)}
+ :is(#dialog,#approval)[open]{animation:dialog-in .2s var(--ease-out)}
  @keyframes dialog-in{from{opacity:0;transform:translateY(6px) scale(.985)}}
 }
 @media(prefers-reduced-motion:reduce){

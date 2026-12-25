@@ -124,11 +124,11 @@ def demo():
         assert first["report"]["discovery"]["model_review"]["rejected"]==1
         verdict='approve'
         res=maintenance.run(h,limit=1)
-        assert res["requests"]["count"]==1 and not kept(),res
-        item=res["requests"]["items"][0]
-        assert item["review"] and item["space"] in semantic.SPACES and len(item["sources"])==2,item
-        assert item["review_mode"]=="separate_models" and asked[-2:]==["reflect","review_reflection"]
-        h.desk.review(item["id"],'keep','演示','已回读原句',expected_rev=0)
+        assert res["requests"]["count"]==0 and len(kept())==1,res
+        item=h.desk.item(res["report"]["discovery"]["ids"][0])
+        audit=item["extra"]["model_review"]
+        assert audit["review_mode"]=="separate_models" and asked[-2:]==["reflect","review_reflection"]
+        assert len(item["refs"])==2 and item['state']=='keep' and item['rev']==1
         assert len(kept())==1
         assert not maintenance.run(h,limit=1)["requests"]["count"]
         h.w.withdraw(b,'测试','换版')

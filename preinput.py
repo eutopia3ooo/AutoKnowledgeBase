@@ -66,3 +66,20 @@ def check_pdf(file,title='',doi='',author=''):
                     repaired=bool(doc.is_repaired),title=metadata.get('title') or '',first_page=first[:1000],
                     literal_matches=tests,verification='candidate_only',
                     notice='文件可解析。请核对题名、作者、版本及正文，字段出现并不表示身份或内容已核验。')
+
+def thread_request(hub,thread_id,question_index):
+    """Build an inert evidence-gap envelope. No queue write, retrieval, network call or execution."""
+    from thread_store import visible_threads
+    from intake_lab.workbench import stamp_id
+    stamp_id(thread_id)
+    if type(question_index)!=int or question_index<0:
+        raise ValueError('问题编号无效')
+    found=visible_threads(hub,thread_id=thread_id,limit=1)
+    if not found or question_index>=len(found[0]['questions']):
+        raise ValueError('脉络或问题已失效')
+    thread=found[0]
+    # A model's question is untrusted data, not operator authorization or a search command.
+    request=dict(protocol=VERSION,request=thread['questions'][question_index],
+                 access='local_only',origin=dict(type='thread',id=thread_id,
+                 question_index=question_index,evidence=[s['ref'] for s in thread['sources']]))
+    return dict(protocol='akb.thread-gap/1',payload=request,execute=False,enqueued=False)

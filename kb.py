@@ -31,6 +31,8 @@ def parser():
     sub('scan','扫描两个输入目录和预输入，按当前开关处理')
     sub('watch','持续扫描，Ctrl+C 停止')
     s=sub('config','设置新来件的自动行为')
+    s.add_argument('--gap-review',choices=('balanced','full'),help='未提炼片段复核，balanced 按风险节约上下文，full 全部复读')
+    s.add_argument('--model-workers',type=int,choices=[0,1,2],help='模型并发 0 自动、1 串行或 2 并行')
     s.add_argument('--archive',choices=['on','off'],help='仅主库是否自动整篇归档')
     s.add_argument('--draft',choices=['on','off'],help='普通资料是否自动编目并提取原句')
     s.add_argument('--maintenance',choices=['on','off'],help='服务运行时自动检查原件并提议新关联')
@@ -187,6 +189,8 @@ def main():
         return maintenance.run(h,limit=a.limit) if a.run else maintenance.summary(h,limit=a.limit)
     if cmd=='config':
         v={k:b=='on' for k,b in [('autoArchive',a.archive),('autoDraft',a.draft),('maintenance',a.maintenance)] if b is not None}
+        if a.gap_review is not None:v['gapReview']=a.gap_review
+        if a.model_workers is not None:v['modelWorkers']=a.model_workers
         if a.hours is not None:v['maintenanceHours']=a.hours
         return h.configure(v) if v else h.settings
     if cmd=='instruction':return q.instruction(a.text if a.text is not None else a.file.read_text('utf-8-sig'),a.main_only)

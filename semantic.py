@@ -4,6 +4,7 @@ from __future__ import annotations
 from array import array
 from collections import Counter
 from contextlib import closing, contextmanager
+from copy import deepcopy
 import itertools
 import math
 import sqlite3
@@ -25,6 +26,8 @@ CREATE TABLE IF NOT EXISTS neighbor(lane TEXT, src TEXT, dst TEXT, score REAL,
                                     PRIMARY KEY(lane,src,dst)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS best ON neighbor(lane,score DESC);
 CREATE TABLE IF NOT EXISTS ready(id INTEGER PRIMARY KEY, snapshot TEXT);
+CREATE TABLE IF NOT EXISTS input_seal(sid TEXT,lane TEXT,uid TEXT,seal TEXT NOT NULL,
+                                   PRIMARY KEY(sid,lane,uid)) WITHOUT ROWID;
 """
 
 
@@ -62,37 +65,60 @@ def _dot(rows, vector):
     return np.einsum('ij,j->i',matrix,np.asarray(vector,dtype=np.float32)).tolist()
 
 
-def _knn(rows, stop, k=12):
-    """Exact cross-paper nearest neighbours by space. Never build an N by N matrix."""
-    if len({r["sid"] for r in rows}) < 2:
+def _knn(rows, stop, k=12, *, queries=None):
+    """Exact cross-paper neighbours. A separate query set scores only a changed rectangle."""
+    if not rows or queries is None and len({r["sid"] for r in rows}) < 2:
         return
+    wanted = rows if queries is None else queries
     try:
         import numpy as np
     except ImportError:
         import heapq
-        for r in rows:
+        for r in wanted:
             if stop and stop.is_set():
                 raise InterruptedError
             scores = _dot(rows,_vector(r["vec"]))
-            for score,other in heapq.nlargest(k, ((s,a['uid']) for a,s in zip(rows,scores) if a['sid']!=r['sid'])):
-                yield r['lane'],r['uid'],other,score
+            eligible=((min(s,1.),a["uid"]) for a,s in zip(rows,scores) if a["sid"]!=r["sid"] and math.isfinite(s))
+            for score,other in heapq.nlargest(k,eligible):
+                yield r["lane"],r["uid"],other,score
         return
     matrix = np.frombuffer(b''.join(r['vec'] for r in rows),dtype=np.float32).reshape(len(rows),-1)
     ids = {sid:i for i,sid in enumerate(sorted({r['sid'] for r in rows}))}
     owner = np.array([ids[r["sid"]] for r in rows])
     take = min(k,len(rows))
-    for i in range(0,len(rows),64):
+    for i in range(0,len(wanted),64):
         if stop and stop.is_set():
             raise InterruptedError
-        sims = matrix[i:i+64] @ matrix.T
-        sims[owner[i:i+64,None] == owner[None,:]] = -np.inf
-        for j,scores in enumerate(sims):
-            r=rows[i+j]
-            indices = np.argpartition(-scores,take-1)[:take]
-            for x in indices:
+        part = wanted[i:i+64]
+        if wanted is rows:
+            q, mine = matrix[i:i+64], owner[i:i+64]
+        else:
+            q = np.frombuffer(b''.join(r['vec'] for r in part),dtype=np.float32).reshape(len(part),-1)
+            mine = np.array([ids.get(r["sid"],-1) for r in part])
+        sims = q @ matrix.T
+        sims[mine[:,None] == owner[None,:]] = -np.inf
+        np.minimum(sims,1.,out=sims)
+        for r,scores in zip(part,sims):
+            # Rows are ordered by uid. Prefer larger uid on ties, as in the scalar path
+            # and the incremental SQL merge, including exact duplicate embeddings.
+            cutoff = np.partition(scores,len(scores)-take)[-take]
+            above = np.flatnonzero(scores>cutoff)
+            tied = np.flatnonzero(scores==cutoff)[-(take-len(above)):]
+            for x in itertools.chain(above,tied):
                 s = float(scores[x])
                 if math.isfinite(s):
-                    yield r['lane'],r["uid"],rows[x]["uid"],min(1.,s)
+                    yield r['lane'],r["uid"],rows[x]["uid"],s
+
+
+def _seal(pub, fingerprint, rows):
+    """Bind the entire stored bundle, including intentionally absent axes, to one input."""
+    hashes = sorted((*r[1:6],digest(r[6])) for r in rows)
+    return digest(compact([pub,fingerprint,hashes]).encode())
+
+
+def _current(db, version):
+    if db.execute("pragma data_version").fetchone()[0] != version:
+        raise InterruptedError
 
 
 class Engine:
@@ -117,10 +143,10 @@ class Engine:
                     plan.get("backend"),plan.get("fingerprint")):
                 import embedding_backend
                 embedding_backend.release(self.plan)
-            self._settings = options
+            self._settings = deepcopy(options)
             self.plan,self.hybrid,self.four,self.chat = plan,hybrid,four,chat
             self.enabled = hybrid or four
-            self.stamp = digest(compact(["m3-1",plan.get("fingerprint"),hybrid,four,
+            self.stamp = digest(compact(["m3-2",plan.get("fingerprint"),hybrid,four,
                                          cfg["automation"]["primary"] if chat else None]).encode())
             self.error=self.search_error=''
             self.last={}
@@ -202,15 +228,16 @@ class Engine:
                     where u.sid=? and u.visible=1 and u.id=? and w.status='published'""",
                     (sid,doc['publication'])).fetchone():
                 raise InterruptedError
+            viewer._check_publication(db,sid)
             for p in db.execute("select * from active_pages where sid=? order by n",(sid,)):
                 if not self.hybrid:
                     break
                 n=p["n"]
                 if not rows:
-                    rows.append(("document","title",n,0,0,doc["title"]))
+                    rows.append(("document","title",n,0,0,doc["title"],sid))
                 body=viewer._read_page(db,sid,n,p["channel"],p["revision"])
                 for a,b in _blocks(body):
-                    rows.append(("page",f"{n}:{a}",n,a,b,body[a:b]))
+                    rows.append(("page",f"{n}:{a}",n,a,b,body[a:b],(p["channel"],p["revision"])))
             for point in db.execute("""select p.* from points p join blocks b using(sid,bid)
                    join active_pages a using(sid,n,channel,revision)
                    where p.sid=? and p.state='accepted' order by p.pid""",(sid,)):
@@ -221,49 +248,102 @@ class Engine:
                 desc=proof["claim"]
                 if proof["quote"] != desc:
                     desc = desc[:650]+"\n"+proof["quote"][:550]
-                rows.append((kind,pid,proof["page"],point["lo"],point["hi"],desc))
+                rows.append((kind,pid,proof["page"],point["lo"],point["hi"],desc,(proof["reference"],point["quote_hash"])))
                 if self.four and kind=="point":
                     claims.append(dict(pid=pid,claim=proof['claim'],quote=proof['quote']))
         return rows,claims
 
     def _check(self,stamp,stop):
-        if (stop and stop.is_set()) or stamp!=self.stamp:
+        if (stop and (stop.is_set() or getattr(self.hub,"model_busy",None))) or stamp!=self.stamp:
             raise InterruptedError
         cfg=self.hub.read_settings()
         if (cfg["enhancements"],cfg["automation"])!=self._settings:
             raise InterruptedError
 
-    def _build_one(self,doc,stamp,stop,dim):
+    def _build_one(self,db,doc,stamp,stop,dim,version,delta,stats):
         from embedding_backend import encode
+        sid,pub=doc["sid"],doc["publication"]
         rows,claims=self._records(doc)
-        if claims:
+        claims={r["pid"]:r for r in claims}
+        old=db.execute("select pub,dim from indexed where sid=? and stamp=?",(sid,stamp)).fetchone()
+        previous={(r[0],r[1]) for r in db.execute("select lane,uid from unit where sid=?",(sid,))}
+        seals,retained,keys,output=[],set(),{},[]
+        fresh=[]
+        for lane,uid,n,lo,hi,text,proof in rows:
+            # Bind the full proof as well as truncated embedding text and the source revision.
+            item=(lane,uid,n,lo,hi,text)
+            key=digest(compact([stamp,sid,item,proof,claims.get(uid)]).encode())
+            keys[lane,uid]=key
+            if old and old["dim"] and old["dim"]==dim:
+                expected=db.execute("select seal from input_seal where sid=? and lane=? and uid=?",
+                                    (sid,lane,uid)).fetchone()
+                if expected:
+                    # Match the (sid,lane,uid) primary key directly, even in long books.
+                    axes=SPACES if lane=="point" else (lane,)
+                    marks=",".join("?" for _ in axes)
+                    bundle=list(db.execute(f"""select sid,lane,uid,n,lo,hi,vec from unit
+                                            where sid=? and lane in ({marks}) and uid=?""",(sid,*axes,uid)))
+                    if (any(r["lane"]==lane for r in bundle) and all(len(r["vec"])==4*dim for r in bundle)
+                            and expected[0]==_seal(old["pub"],key,bundle)):
+                        retained.update((r["lane"],uid) for r in bundle)
+                        seals.append((sid,lane,uid,_seal(pub,key,bundle)))
+                        continue
+                    # Missing or damaged vectors may still appear in the previous top-k.
+                    # An incremental merge is not safe for these spaces.
+                    for axis in axes:
+                        if axis in SPACES:
+                            delta[axis]=None
+            fresh.append(item)
+        needed=[claims[uid] for lane,uid,*_ in fresh if lane=="point" and uid in claims]
+        if needed:
             from perspectives import extract
-            for i in range(0,len(claims),8):
+            for i in range(0,len(needed),8):
                 self._check(stamp,stop)
-                part=claims[i:i+8]
+                part=needed[i:i+8]
                 facets=extract(self.hub,part,use_model=self.chat,stop=stop)
                 for r in part:
                     for lane,text in facets.get(r["pid"],{}).items():
                         if lane in SPACES[1:] and text.strip():
-                            rows.append((lane,r['pid'],0,0,0,text))
-        output=[]
+                            fresh.append((lane,r['pid'],0,0,0,text))
         n=max(1,min(self.plan["batch_size"],16))
-        for i in range(0,len(rows),n):
+        bundles={}
+        for i in range(0,len(fresh),n):
             self._check(stamp,stop)
-            batch=rows[i:i+n]
+            batch=fresh[i:i+n]
             vectors=encode(self.plan,[r[-1] for r in batch])
             for r,v in zip(batch,vectors,strict=True):
-                if not v or (dim and dim!=len(v)):
-                    raise ValueError("向量维数改变，请重新构建索引。")
+                if not v or (dim and dim!=len(v)) or not all(math.isfinite(x) for x in v):
+                    raise ValueError("向量无效或维数改变，请重新构建索引。")
                 dim=len(v)
-                output.append((doc['sid'],*r[:-1],array("f",v).tobytes()))
+                unit=(sid,*r[:-1],array("f",v).tobytes())
+                output.append(unit)
+                lane,uid=r[:2]
+                bundles.setdefault(("point" if lane in SPACES else lane,uid),[]).append(unit)
+                if delta.get(lane) is not None:
+                    delta[lane].add(uid)
+        for (lane,uid),bundle in bundles.items():
+            seals.append((sid,lane,uid,_seal(pub,keys[lane,uid],bundle)))
+        removed=previous-retained
+        for lane,_ in removed:
+            if lane in SPACES:
+                delta[lane]=None  # A replacement can displace an old top-k result.
         self._check(stamp,stop)
-        with self.connection(True) as db,db:
+        with db:
+            db.execute("begin immediate")
+            _current(db,version)
+            with closing(self.hub.lib.viewer.db()) as reader:
+                if not reader.execute("""select 1 from publications u join papers p using(sid)
+                              where u.sid=? and u.id=? and u.visible=1 and p.status='published'""",(sid,pub)).fetchone():
+                    raise InterruptedError
             db.execute("delete from ready")
-            db.execute("delete from unit where sid=?",(doc['sid'],))
+            db.executemany("delete from unit where sid=? and lane=? and uid=?",((sid,*r) for r in removed))
             db.executemany("insert into unit values (?,?,?,?,?,?,?)",output)
-            db.execute("insert or replace into indexed values(?,?,?,?)",
-                       (doc["sid"],doc["publication"],stamp,dim or 0))
+            db.execute("delete from input_seal where sid=?",(sid,))
+            db.executemany("insert into input_seal values(?,?,?,?)",seals)
+            db.execute("insert or replace into indexed values(?,?,?,?)",(sid,pub,stamp,dim or 0))
+        stats["reused"]+=len(retained)
+        stats["encoded"]+=len(output)
+        stats["perspective_points"]+=len(needed)
         return dim
 
     def build(self, *, rebuild=False, stop=None):
@@ -274,54 +354,95 @@ class Engine:
             return dict(ok=True,active=True,busy=True,refreshed=0)
         try:
             stamp=self.stamp
-            docs=self.hub.lib.docs()
-            live={d['sid']:d['publication'] for d in docs}
-            with self.connection(True) as db,db:
-                good=self._valid(db,live) if not rebuild else set()
-                stale={r[0] for r in db.execute("select sid from indexed")}-good
-                if stale or rebuild:
-                    db.execute("delete from ready")
-                    db.execute("delete from neighbor")
-                    for table in ("unit","indexed"):
-                        db.executemany("delete from "+table+" where sid=?",[(sid,) for sid in stale])
-                dim=db.execute("select max(dim) from indexed where stamp=?",(stamp,)).fetchone()[0]
-            count=0
-            for doc in docs:
-                if doc['sid'] not in good:
-                    self._check(stamp,stop)
-                    dim=self._build_one(doc,stamp,stop,dim)
-                    count+=1
             self._check(stamp,stop)
-            if self.four and live:
-                self._materialize(live,stamp,stop)
-            self.last=dict(ok=True,active=True,refreshed=count,documents=len(docs),dimensions=dim or 0)
+            docs=self.hub.lib.docs()
+            live={d["sid"]:d["publication"] for d in docs}
+            stats=dict(reused=0,encoded=0,perspective_points=0,neighbor_updates={})
+            count=0
+            with self.connection(True) as db:
+                version=db.execute("pragma data_version").fetchone()[0]
+                prior={sid:pub for sid,pub in db.execute("select sid,pub from indexed where stamp=?",(stamp,))}
+                good=self._valid(db,live) if not rebuild else set()
+                obsolete={r[0] for r in db.execute("select sid from indexed")}
+                if not rebuild:
+                    obsolete-=prior.keys() & live.keys()
+                # A previous incomplete build cannot supply a safe neighbour baseline.
+                incremental=not rebuild and not obsolete and self._snapshot_ok(db,prior)
+                delta={lane:set() if incremental else None for lane in SPACES}
+                if obsolete or rebuild:
+                    with db:
+                        db.execute("begin immediate")
+                        _current(db,version)
+                        db.execute("delete from ready")
+                        db.execute("delete from neighbor")
+                        for table in ("unit","input_seal","indexed"):
+                            if rebuild:
+                                db.execute("delete from "+table)
+                            else:
+                                db.executemany("delete from "+table+" where sid=?",((sid,) for sid in obsolete))
+                dim=db.execute("select max(dim) from indexed where stamp=?",(stamp,)).fetchone()[0]
+                for doc in docs:
+                    if doc["sid"] not in good:
+                        self._check(stamp,stop)
+                        dim=self._build_one(db,doc,stamp,stop,dim,version,delta,stats)
+                        count+=1
+                self._check(stamp,stop)
+                if self.four and live:
+                    self._materialize(db,live,stamp,stop,version,delta,stats)
+            self.last=dict(ok=True,active=True,refreshed=count,documents=len(docs),dimensions=dim or 0,**stats)
             self.error=""
             return self.last
         except InterruptedError:
-            return dict(ok=False,interrupted=True,error="服务停止或配置、版本已变化，请稍后重试。")
+            return dict(ok=False,interrupted=True,error="服务停止、入库优先或配置和版本已变化，请稍后重试。")
         except Exception as exc:
             self.error="向量索引更新失败（"+type(exc).__name__+"），已保留词法检索。"
             return dict(ok=False,error=self.error,active=True)
         finally:
             self.loading.release()
 
-    def _materialize(self,live,stamp,stop):
-        with self.connection() as db:
-            if self._snapshot_ok(db,live):
-                return
-            if self._valid(db,live)!=set(live):
-                raise InterruptedError
-            pairs=[]
-            for lane in SPACES:
-                rows=[r for r in db.execute("select uid,sid,lane,vec from unit where lane=? order by uid",
-                                            (lane,)) if r["sid"] in live]
-                pairs.extend(_knn(rows,stop))
+    def _materialize(self,db,live,stamp,stop,version,delta,stats):
+        if self._snapshot_ok(db,live):
+            return
+        if self._valid(db,live)!=set(live):
+            raise InterruptedError
+        # Keep the existing top-k for unchanged sources. Only score added rows
+        # against the corpus and old rows against additions. Streaming staging
+        # bounds Python memory to one space plus a matrix tile, not all edges.
+        db.execute("create temp table candidates(lane text,src text,dst text,score real)")
+        put="insert into candidates values(?,?,?,?)"
+        for lane,added in delta.items():
+            self._check(stamp,stop)
+            if added is not None and not added:
+                continue
+            rows=db.execute("select uid,sid,lane,vec from unit where lane=? order by uid",(lane,)).fetchall()
+            if added is None or len(added)*2>=len(rows):
+                stats["neighbor_updates"][lane]="full"
+                db.executemany(put,_knn(rows,stop))
+            else:
+                stats["neighbor_updates"][lane]="append"
+                old=[r for r in rows if r["uid"] not in added]
+                new=[r for r in rows if r["uid"] in added]
+                db.execute("insert into candidates select * from neighbor where lane=?",(lane,))
+                db.executemany(put,_knn(rows,stop,queries=new))
+                db.executemany(put,_knn(new,stop,queries=old))
+                del old,new
+            del rows
+            db.commit()  # Only temporary results exist here; ready is still absent.
         self._check(stamp,stop)
-        with self.connection(True) as db,db:
-            db.execute("delete from neighbor")
-            if self._valid(db,live)!=set(live):
+        with db:
+            db.execute("begin immediate")
+            _current(db,version)
+            if (self._valid(db,live)!=set(live) or
+                    {d["sid"]:d["publication"] for d in self.hub.lib.docs()}!=live):
                 raise InterruptedError
-            db.executemany("insert into neighbor values(?,?,?,?)",pairs)
+            for lane,mode in stats["neighbor_updates"].items():
+                db.execute("delete from neighbor where lane=?",(lane,))
+                if mode=="append":
+                    db.execute("""insert into neighbor select lane,src,dst,score from
+                               (select *,row_number() over(partition by src order by score desc,dst desc) as pos
+                                from candidates where lane=?) where pos<=12""",(lane,))
+                else:
+                    db.execute("insert into neighbor select * from candidates where lane=?",(lane,))
             db.execute("insert or replace into ready values(1,?)",(self._snapshot(live),))
 
     def worker(self,stop):
@@ -330,7 +451,7 @@ class Engine:
         while not stop.is_set():
             try:
                 self.refresh()
-                if self.enabled:
+                if self.enabled and not getattr(self.hub,"model_busy",None):
                     with closing(self.hub.lib.viewer.db()) as db:
                         seq=db.execute("select max(seq) from events").fetchone()[0]
                     current=(seq,self.stamp)
@@ -338,7 +459,7 @@ class Engine:
                         result=self.build(stop=stop)
                         if result.get("ok") and not result.get("busy"):
                             token=current
-                            if result.get("documents") and self.hybrid:
+                            if result.get("documents") and self.hybrid and not getattr(self.hub,"model_busy",None):
                                 warmup(self.plan)
                 else:
                     token=None
@@ -448,28 +569,65 @@ class Engine:
             return sorted(found,key=lambda x:(-x[1],x[0]))
 
     def candidates(self,step,limit):
-        """Use full-corpus offline edges, interleaving axes to avoid a single popular topic."""
-        if not self.four:
+        """Interleave bounded windows of cross-paper edges from a current snapshot."""
+        if not self.four or limit<=0:
             return []
         live={d['sid']:d['publication'] for d in self.hub.lib.docs()}
+        if len(live)<2:
+            return []
         with self.connection() as db:
             if db is None or not self._snapshot_ok(db,live):
                 return []
-            pools=[]
             # Start on different axes per pass. The first pass favors mechanism,
             # function and structure over generic topical similarity.
-            shift=1+step%4
-            for lane in SPACES[shift:]+SPACES[:shift]:
-                rows=db.execute("""select src,dst,score from neighbor where lane=? and score>=.46
-                                   order by score desc,src,dst""",(lane,))
-                pairs={}
-                for src,dst,score in rows:
-                    pairs.setdefault(tuple(sorted([src,dst])),score)
-                pool=[(lane,a,b,s) for (a,b),s in pairs.items()]
-                if pool:
-                    at=(step*max(1,limit//8))%len(pool)
-                    pools.append(pool[at:]+pool[:at])
-            return [r for group in itertools.zip_longest(*pools) for r in group if r][:limit]
+            shift=1+step%len(SPACES)
+            pools=(_pair_window(db,lane,live,step,limit) for lane in SPACES[shift:]+SPACES[:shift])
+            merged=(row for group in itertools.zip_longest(*pools) for row in group if row)
+            return list(itertools.islice(merged,limit))
+
+
+def _pair_window(db,lane,live,step,limit):
+    # A pair can occur in both directions. LEFT JOIN keeps invalid rows inside
+    # the read bound even if an endpoint has disappeared from a damaged index.
+    cap=max(16,2*limit+1)
+    sql="""select n.src,n.dst,n.score,a.sid,b.sid from neighbor n
+           left join unit a on a.lane=n.lane and a.uid=n.src
+           left join unit b on b.lane=n.lane and b.uid=n.dst
+           where n.lane=? and """
+    seen=set()
+    def distinct(rows):
+        for src,dst,score,a,b in rows:
+            if a==b or a not in live or b not in live or src==dst:
+                continue
+            if not isinstance(score,(int,float)) or not .46<=score<=1.001:
+                continue
+            key=tuple(sorted((src,dst)))
+            if key not in seen:
+                seen.add(key)
+                yield lane,*key,score
+
+    strongest=db.execute(sql+"n.score>=.46 order by n.score desc,n.src,n.dst limit ?",(lane,cap))
+    if not step:
+        yield from distinct(strongest)
+        return
+    head=list(strongest)
+    ranked=list(distinct(head))
+    if ranked:
+        at=(step*max(1,limit//8))%len(ranked)
+        ranked=ranked[at:]+ranked[:at]
+    # A complete small pool rotates exactly as before. In a large pool,
+    # seek directly into the uniformly hashed point IDs. Never walk OFFSET
+    # rows or scan a whole sparse lane to satisfy the similarity threshold.
+    extra=[]
+    if len(head)==cap:
+        pivot=digest(compact([lane,step]).encode())
+        rows=list(db.execute(sql+"n.src>=? order by n.src,n.dst limit ?",(lane,pivot,cap)))
+        if len(rows)<cap:
+            rows.extend(db.execute(sql+"n.src<? order by n.src,n.dst limit ?",(lane,pivot,cap-len(rows))))
+        rows.sort(key=lambda r:r[2] if isinstance(r[2],(int,float)) else -1,reverse=True)
+        extra=distinct(rows)
+    for group in itertools.zip_longest(ranked,extra):
+        yield from (row for row in group if row)
 
 
 def _counts(db,valid):
